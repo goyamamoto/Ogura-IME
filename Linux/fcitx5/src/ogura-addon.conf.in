@@ -1,0 +1,13 @@
+[Addon]
+Name=Ogura
+Comment=Japanese input by a language model on this computer
+Comment[ja]=この PC の中の言語モデルで変換する日本語入力
+Category=InputMethod
+Version=@PROJECT_VERSION@
+Library=libogura
+Type=SharedLibrary
+OnDemand=True
+Configurable=True
+
+[Addon/Dependencies]
+0=core:5.1.0

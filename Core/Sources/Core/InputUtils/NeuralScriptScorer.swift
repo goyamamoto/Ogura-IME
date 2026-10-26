@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 // A neural scorer for the identification layer's lattice (see `ScriptTaggerLattice`): a bidirectional LSTM reads the
@@ -196,7 +195,7 @@ struct NeuralScriptScorer: ScriptScorer {
             return result
         }
         // result (rows × out) += inputs (rows × columns) · weightᵀ (columns × out)
-        cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(rows), Int32(out), Int32(columns), 1, inputs, Int32(columns), weight, Int32(columns), 1, &result, Int32(out))
+        MatrixProduct.multiply(inputs, rows: rows, columns: columns, transposed: weight, out: out, adding: true, into: &result)
         return result
     }
 
@@ -217,7 +216,7 @@ struct NeuralScriptScorer: ScriptScorer {
             let t = reverse ? count - 1 - step : step
             gates.replaceSubrange(0 ..< 4 * size, with: gatesFromInputs[t * 4 * size ..< (t + 1) * 4 * size])
             // gates += recurrent (4·size × size) · h
-            cblas_sgemv(CblasRowMajor, CblasNoTrans, Int32(4 * size), Int32(size), 1, recurrent, Int32(size), h, 1, 1, &gates, 1)
+            MatrixProduct.multiply(recurrent, rows: 4 * size, columns: size, vector: h, adding: true, into: &gates)
             for k in 0 ..< size {
                 let input = Self.sigmoid(gates[k])
                 let forget = Self.sigmoid(gates[size + k])
@@ -397,8 +396,8 @@ struct NeuralScriptScorer: ScriptScorer {
         var projected = [Float](repeating: 0, count: spans.count * projection)
         var linearScores = [Float](repeating: 0, count: spans.count)
         if !spans.isEmpty {
-            cblas_sgemm(CblasRowMajor, CblasNoTrans, CblasTrans, Int32(spans.count), Int32(projection), Int32(self.wordAttributeCount), 1, attributes, Int32(self.wordAttributeCount), attributeWeights, Int32(self.wordAttributeCount), 0, &projected, Int32(projection))
-            cblas_sgemv(CblasRowMajor, CblasNoTrans, Int32(spans.count), Int32(self.wordAttributeCount), 1, attributes, Int32(self.wordAttributeCount), linearWeights, 1, 0, &linearScores, 1)
+            MatrixProduct.multiply(attributes, rows: spans.count, columns: self.wordAttributeCount, transposed: attributeWeights, out: projection, adding: false, into: &projected)
+            MatrixProduct.multiply(attributes, rows: spans.count, columns: self.wordAttributeCount, vector: linearWeights, adding: false, into: &linearScores)
         }
         var words = keys.map { _ in [Double]() }
         for (index, span) in spans.enumerated() {

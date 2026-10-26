@@ -74,6 +74,14 @@ public final class InputSession {
     /// How long typing has to stop for the thorough conversion to be shown: longer than the time between keys while
     /// typing, so that it runs when the input is likely to be committed
     static let thoroughConversionDelay: TimeInterval = 0.2
+
+    /// How long typing has to stop for the thorough conversion to be asked for, with `reading` typed so far: no wait once
+    /// a sentence is done (see `SentenceEnd`), where the input is likely to be committed, so that an Enter soon after the
+    /// mark finds it shown; `thoroughConversionDelay` elsewhere. Asked for at once, it is still made in the background
+    /// and called off by the next key, as after the wait
+    static func thoroughConversionDelay(afterTyping reading: String) -> TimeInterval {
+        SentenceEnd.isDone(reading) ? 0 : Self.thoroughConversionDelay
+    }
     /// The clock of `KeyEventCore.timestamp`
     private let uptime: @MainActor () -> TimeInterval
     /// When the thorough conversion was last shown, by `uptime`, until the next event
@@ -407,7 +415,7 @@ public final class InputSession {
             self.typingPauseScheduler.cancel()
             return
         }
-        self.typingPauseScheduler.schedule(after: Self.thoroughConversionDelay) { [weak self] in
+        self.typingPauseScheduler.schedule(after: Self.thoroughConversionDelay(afterTyping: self.segmentsManager.convertTarget)) { [weak self] in
             guard let self, self.inputState == .composing else {
                 return
             }

@@ -823,8 +823,18 @@ extension ScriptTaggerFeatures {
 /// checker, which depends on the macOS version and what the user taught it
 struct ScriptLexicon: Sendable {
     private let spellings: [String: String]
+    /// Words known only when typed starting with a capital (capital_names.tsv next to lexicon.tsv, same format): place
+    /// names whose letters may also be Japanese typed in romaji (Kenya, Hawaii), so that kenya stays けにゃ. A capital
+    /// marks letters (see `ScriptTaggerLattice.keepingCapitalsLatin`)
+    private let capitalSpellings: [String: String]
 
     init(contentsOf url: URL) throws {
+        self.spellings = try Self.read(url)
+        let names = url.deletingLastPathComponent().appendingPathComponent("capital_names.tsv")
+        self.capitalSpellings = FileManager.default.fileExists(atPath: names.path) ? try Self.read(names) : [:]
+    }
+
+    private static func read(_ url: URL) throws -> [String: String] {
         var spellings: [String: String] = [:]
         for line in try String(contentsOf: url, encoding: .utf8).split(separator: "\n") {
             let parts = line.split(separator: "\t")
@@ -832,18 +842,23 @@ struct ScriptLexicon: Sendable {
                 spellings[String(parts[0])] = String(parts[1])
             }
         }
-        self.spellings = spellings
+        return spellings
     }
 
-    /// How a known word is written, whatever the capitals typed
+    private func known(_ typed: String) -> String? {
+        let word = typed.lowercased()
+        return self.spellings[word] ?? (typed.first?.isUppercase == true ? self.capitalSpellings[word] : nil)
+    }
+
+    /// How a known word is written, whatever the capitals typed (a capital name only when typed with its capital)
     func knownSpelling(of typed: String) -> String? {
-        self.spellings[typed.lowercased()]
+        self.known(typed)
     }
 
     /// How `typed` is written if it is a known word: the capitals typed are kept, and a known spelling adds its own
     /// (iphone and iPhone are iPhone)
     func spelling(of typed: String) -> String? {
-        guard let spelling = self.spellings[typed.lowercased()] else {
+        guard let spelling = self.known(typed) else {
             return nil
         }
         return String(zip(typed, spelling).map { $0.isUppercase || $1.isUppercase ? Character($0.uppercased()) : $0 })
@@ -1103,6 +1118,17 @@ struct ScriptTaggerLattice {
     func keepingCapitalsLatin(_ capitals: [Bool]) -> ScriptTaggerLattice {
         var emissions = self.emissions
         for (index, isCapital) in capitals.enumerated() where isCapital && !self.words[index].isEmpty {
+            emissions[index][Self.romaji] = -.infinity
+        }
+        return ScriptTaggerLattice(emissions: emissions, words: self.words, transitions: self.transitions, starts: self.starts)
+    }
+
+    /// The lattice with no way to read as romaji the letters romaji would leave unread inside the input (`stranded`, see
+    /// `ScriptTaggerFeatures.stranded`: the d of いdフィールド for idfi-rudo, the second c of これはっc、 for korehacc,):
+    /// Japanese never has them, so they are in a Latin word, the one the model finds likeliest
+    func keepingStrandedLatin(_ stranded: [Bool]) -> ScriptTaggerLattice {
+        var emissions = self.emissions
+        for (index, isStranded) in stranded.enumerated() where isStranded && (0 ... index).contains(where: { index - $0 < self.words[$0].count }) {
             emissions[index][Self.romaji] = -.infinity
         }
         return ScriptTaggerLattice(emissions: emissions, words: self.words, transitions: self.transitions, starts: self.starts)
@@ -1476,8 +1502,26 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
     }
 
     func segment(_ input: TypedInput) -> ScriptSegmentation {
-        let decoded = self.rawLattice(for: input)
+        let free = self.rawLattice(for: input)
             .applying(self.finalDecoding, capitals: input.keys.map(\.isUppercase), isComplete: input.readsAsComplete, typingFrom: input.typingFrom)
+        // A lower-case letter romaji would leave unread inside the input is in a Latin word (a capital has its own way,
+        // below: the model may read it as romaji typed out of habit). When the model reads one as romaji, the reading
+        // with it in a Latin word is taken if each word that adds ends at such a letter (id in idfi-rudo, cc in cc,):
+        // the letter says the keys up to it are not romaji, not those after it, which read as kana (vw|tanni, not
+        // vwtan). The keys still being typed at the end are no letters left over (the s of a pending sh)
+        let stranded = ScriptTaggerFeatures.stranded(of: input).enumerated().map { $0.element && $0.offset < input.typingFrom && input.keys[$0.offset].isLowercase }
+        var decoded = free
+        var strandedTakenAsLatin = false
+        let freeTags = free.best()
+        if stranded.indices.contains(where: { stranded[$0] && freeTags[$0] == .japanese }) {
+            let constrained = free.keepingStrandedLatin(stranded)
+            let freeWords = self.latinWords(of: freeTags, in: input).map(\.keys)
+            let added = self.latinWords(of: constrained.best(), in: input).map(\.keys).filter { !freeWords.contains($0) }
+            if added.allSatisfy({ stranded[$0.upperBound - 1] }) {
+                decoded = constrained
+                strandedTakenAsLatin = true
+            }
+        }
         let capitals = input.keys.map { $0.isASCII && $0.isUppercase }
         let modelTags = decoded.best()
         let romajiCapitals = modelTags.indices.filter { modelTags[$0] == .japanese && capitals[$0] }
@@ -1493,10 +1537,12 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
                 capitalsAsRomaji = modelWords
             }
         }
-        let posteriors = lattice.posteriors(lattice.sums())
+        // The odds of the words the checks compare are the model's own, without the constraint on the letters left unread
+        let odds = !strandedTakenAsLatin ? lattice : romajiCapitals.isEmpty ? free : free.keepingCapitalsLatin(capitals)
+        let posteriors = odds.posteriors(odds.sums())
         var uncertain = self.uncertainWords(in: input, tags: tags, posteriors: posteriors)
         words.removeAll { word in uncertain.contains { $0.keys == word.keys } }
-        var shorter = self.shorterWords(of: words, in: input, posteriors: posteriors.words)
+        var shorter = self.shorterWords(of: words, in: input, posteriors: posteriors.words, stranded: stranded)
         var longer = self.longerWords(of: words, in: input, tags: tags, posteriors: posteriors.words)
         var possible = self.possibleWords(in: input, tags: tags, posteriors: posteriors.words, uncertain: uncertain)
         if let clauseEnd = input.clauseEnd {
@@ -1549,14 +1595,22 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
     /// word's end reading as romaji on their own, as the converter reads them after the shorter word (Mac|hakaku), or
     /// with the keys that follow the word, when the word took the first letter of a kana (SoftBank|sha in
     /// SoftBanks|hanoseihin, see `leftOverReadsOn`). Or where a word may start one key later, its first n being the ん
-    /// of the kana before it (ん+map in sakuhinmap)
-    private func shorterWords(of words: [LatinInputGuess.Span], in input: TypedInput, posteriors: [[Double]]) -> [ScriptSegmentation.ShorterWord] {
+    /// of the kana before it (ん+map in sakuhinmap), or after a kana its first keys spell, its letters left ones romaji
+    /// leaves unread (`stranded`: to|v in v1tov2)
+    private func shorterWords(of words: [LatinInputGuess.Span], in input: TypedInput, posteriors: [[Double]], stranded: [Bool]) -> [ScriptSegmentation.ShorterWord] {
         var shorter: [ScriptSegmentation.ShorterWord] = []
         for word in words where word.keys.count >= 3 {
             let start = word.keys.lowerBound
             var candidates: [ScriptSegmentation.ShorterWord] = []
             var beforeKana: [ScriptSegmentation.ShorterWord] = []
-            for end in start + 2 ..< word.keys.upperBound where end - start - 1 < posteriors[start].count {
+            var unlikelyAlone: [ScriptSegmentation.ShorterWord] = []
+            // A capital is a word on its own too (A in Amennni: A面に, which the model reads on as Amenn, a vowel
+            // starting names), when the word is not one the lexicon knows (not D in Dhaka: D墓), or when what follows
+            // the word would start with ん, as no Japanese word does (Amen|ndeha, Ame|nndesu: A面では, A面です)
+            let capitalAlone = input.keys[start].isUppercase
+                && (!self.knows(String(input.keys[word.keys])) || input.startsWithSyllabicN(from: word.keys.upperBound))
+            let shortest = capitalAlone ? start + 1 : start + 2
+            for end in shortest ..< word.keys.upperBound where end - start - 1 < posteriors[start].count {
                 let probability = posteriors[start][end - start - 1]
                 let typed = String(input.keys[start ..< end])
                 let known = self.knows(typed)
@@ -1572,11 +1626,18 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
                     beforeKana.append(.init(word: word.keys, shorter: .init(word: self.writing(of: typed), keys: start ..< end), probability: probability, known: known, beforeKana: true, tookKanaHead: tookKanaHead))
                     continue
                 }
-                guard probability >= Self.shorterWordThreshold, known || input.keys[start].isUppercase,
+                // The capital on its own, which the model gives next to nothing before letters that read on as a name
+                // (A in Agata: A型): the checks tell a name from a letter and a noun. It takes no place of the likeliest
+                let aloneUnlikely = capitalAlone && end == start + 1 && probability < Self.shorterWordThreshold
+                guard probability >= Self.shorterWordThreshold || aloneUnlikely, known || input.keys[start].isUppercase,
                       input.readsAsKana(end ..< word.keys.upperBound) || Self.leftOverReadsOn(from: end, of: word.keys, in: input) else {
                     continue
                 }
-                candidates.append(.init(word: word.keys, shorter: .init(word: self.writing(of: typed), keys: start ..< end), probability: probability, known: known, tookKanaHead: tookKanaHead))
+                if aloneUnlikely {
+                    unlikelyAlone.append(.init(word: word.keys, shorter: .init(word: self.writing(of: typed), keys: start ..< end), probability: probability, known: known, tookKanaHead: tookKanaHead, capitalAloneUnlikely: true))
+                    continue
+                }
+                candidates.append(.init(word: word.keys, shorter: .init(word: self.writing(of: typed), keys: start ..< end), probability: probability, known: known, tookKanaHead: tookKanaHead, capitalAlone: capitalAlone && end == start + 1))
             }
             // The word without its first n, when that n closes the kana before it as ん (ん+map for sakuhinmap, read as
             // さくひ+nmap): a word the lexicon knows, likely enough from there
@@ -1588,7 +1649,20 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
                     candidates.append(.init(word: word.keys, shorter: .init(word: self.writing(of: typed), keys: start + 1 ..< end), probability: probability))
                 }
             }
-            shorter += candidates.sorted { $0.probability > $1.probability }.prefix(Self.shorterWordLimit) + beforeKana
+            // The word starting after a kana its first keys spell on their own, when the keys left are letters romaji
+            // leaves unread (to|v in v1tov2: と, and the v of v2). Such letters are a word of their own, and the model
+            // may have read them on from the kana before them into a word it knows (tov, top, toc)
+            var afterKana: [ScriptSegmentation.ShorterWord] = []
+            for later in start + 1 ..< end where (later ..< end).allSatisfy({ stranded[$0] }) {
+                let head = String(input.keys[start ..< later])
+                guard head.allSatisfy({ $0.isASCII && $0.isLowercase }), StandardRomaji.spells(head), input.readsAsKana(start ..< later) else {
+                    continue
+                }
+                let probability = end - start - 1 < posteriors[start].count ? 1 - posteriors[start][end - start - 1] : 1
+                let typed = String(input.keys[later ..< end])
+                afterKana.append(.init(word: word.keys, shorter: .init(word: self.writing(of: typed), keys: later ..< end), probability: probability, known: false, afterKana: true))
+            }
+            shorter += candidates.sorted { $0.probability > $1.probability }.prefix(Self.shorterWordLimit) + unlikelyAlone + beforeKana + afterKana
         }
         return shorter
     }
@@ -1615,7 +1689,7 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
     /// keeping a reading without the letter (s|ha, not s|o): each word compared is scored again at every key
     private func longerWords(of words: [LatinInputGuess.Span], in input: TypedInput, tags: [ScriptTag], posteriors: [[Double]]) -> [ScriptSegmentation.LongerWord] {
         var longer: [ScriptSegmentation.LongerWord] = []
-        for word in words where word.keys.count >= 2 {
+        for word in words where word.keys.count >= 2 || input.keys[word.keys.lowerBound].isUppercase {
             let start = word.keys.lowerBound
             let last = min(input.typingFrom, start + posteriors[start].count)
             guard last > word.keys.upperBound else {
@@ -1623,6 +1697,10 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
             }
             var candidates: [ScriptSegmentation.LongerWord] = []
             var nameEnds: [ScriptSegmentation.LongerWord] = []
+            // A capital on its own read on as a name (Ito|sann), ending where the letters after the capital read as kana
+            // and a kana starts after them: the likeliest two, whatever the model gives them
+            var readOn: [ScriptSegmentation.LongerWord] = []
+            let capitalAlone = word.keys.count == 1
             for end in word.keys.upperBound + 1 ... last {
                 let key = input.keys[end - 1]
                 guard tags[end - 1] == .japanese, key.isASCII, key.isLetter, key.isLowercase else {
@@ -1631,6 +1709,14 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
                 let probability = posteriors[start][end - start - 1]
                 let typed = String(input.keys[start ..< end])
                 let candidate = ScriptSegmentation.LongerWord(word: word.keys, longer: .init(word: self.writing(of: typed), keys: start ..< end), probability: probability)
+                if capitalAlone {
+                    if input.readsAsKana(start + 1 ..< end), (1 ... 3).contains(where: { end + $0 <= input.typingFrom && input.readsAsKana(end ..< end + $0) }) {
+                        var readOnCandidate = candidate
+                        readOnCandidate.capitalReadOn = true
+                        readOn.append(readOnCandidate)
+                    }
+                    continue
+                }
                 if input.keys[start].isUppercase, end <= word.keys.upperBound + Self.nameEndKeys, !"aiueon".contains(key),
                    end < input.typingFrom, !"aiueo".contains(input.keys[end]),
                    (1 ... 3).contains(where: { end + $0 <= input.typingFrom && input.readsAsKana(end ..< end + $0) }) {
@@ -1640,6 +1726,7 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
                 }
             }
             longer += candidates.sorted { $0.probability > $1.probability }.prefix(Self.longerWordLimit) + nameEnds
+                + readOn.sorted { $0.probability > $1.probability }.prefix(Self.longerWordLimit)
         }
         return longer
     }
@@ -1659,9 +1746,12 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
     static let possibleWordThreshold = 0.001
     /// At most this many such words, the likeliest
     static let possibleWordLimit = 2
+    /// How many keys after a word the kana its last letter starts may take (see `possibleWords`)
+    static let kanaOverrun = 3
 
     /// The words that the model reads as Japanese though the lexicon knows them (see `ScriptSegmentation.possibleWords`):
-    /// likely enough by `posteriors`, of three letters or more, reading as Japanese in standard romaji, and with no letter
+    /// likely enough by `posteriors`, of three letters or more, reading as Japanese in standard romaji (with the keys after
+    /// them when their last letter starts a kana: root in rootyu-za-, read as ろおちゅーざー), and with no letter
     /// left unread after them: kana read after them, since what follows is what makes a reading unnatural (のでを), or
     /// the end of the input, where what comes before has to tell (not while a consonant after them is still unread:
     /// homet is not yet 褒めて). A word that runs to the end of the input with its last letters unread (the m of zoom)
@@ -1682,12 +1772,19 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
                       keys.upperBound <= input.typingFrom || keys.upperBound == input.keys.count, start + 2 <= input.typingFrom else {
                     continue
                 }
-                // The keys romaji has read, which read as kana: all of them, or those before the unread end of the input
+                // The keys romaji has read, which read as kana: all of them, or those before the unread end of the input,
+                // or with up to `kanaOverrun` keys after the word, when its last letter starts a kana the keys after it
+                // finish (root|yu, read as ろおちゅ; for|ru, ふぉっる): as `SegmentsManager.japaneseMargin` reads them
                 let read = keys.upperBound <= input.typingFrom ? keys : start ..< input.typingFrom
+                let readsAsKana = (read.upperBound ... min(read.upperBound + Self.kanaOverrun, input.typingFrom)).contains { end in
+                    StandardRomaji.spells(input.keys[start ..< end]) && input.kana(of: start ..< end) != nil
+                }
                 guard keys.allSatisfy({ tags[$0] == .japanese }),
-                      !uncertain.contains(where: { $0.keys.overlaps(keys) }),
-                      typed.allSatisfy({ $0.isASCII && $0.isLetter && $0.isLowercase }), StandardRomaji.spells(input.keys[read]),
-                      input.kana(of: read) != nil, self.lexicon?.spelling(of: typed) != nil else {
+                      // A word left to the converter is compared there as it is; one ending elsewhere is compared too
+                      // (root over roo in rootyu-za-, when roo is the word in doubt)
+                      !uncertain.contains(where: { $0.keys == keys }),
+                      typed.allSatisfy({ $0.isASCII && $0.isLetter && $0.isLowercase }), readsAsKana,
+                      self.lexicon?.spelling(of: typed) != nil else {
                     continue
                 }
                 possible.append(.init(word: .init(word: self.writing(of: typed), keys: keys), probability: probability))

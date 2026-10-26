@@ -40,10 +40,14 @@ final class TypingPauses {
         environment["OGURA_EVAL_BACKGROUND"].map { "every \($0) keys" } ?? "none"
     }
 
-    private(set) lazy var scheduler = DebouncedActionScheduler { [weak self] _, action in
+    /// The wait the session last asked for before what it left for when typing stops
+    private(set) var lastDelay: TimeInterval?
+
+    private(set) lazy var scheduler = DebouncedActionScheduler { [weak self] delay, action in
         // The session schedules on the main actor, as the scheduler's own methods do
         MainActor.assumeIsolated {
             self?.pending = action
+            self?.lastDelay = delay
         }
     }
 
@@ -82,9 +86,14 @@ final class TypingPauses {
 
     /// Whether the evaluations pause after `key` too, in the middle of the input, as a user who stops at the end of a
     /// phrase and goes on does: after each key that types punctuation or a closing bracket with
-    /// `OGURA_EVAL_PAUSE=punctuation`
-    static func pausesAfter(_ key: Character, _ environment: [String: String]) -> Bool {
-        environment["OGURA_EVAL_PAUSE"] == "punctuation" && ",.!?])".contains(key)
+    /// `OGURA_EVAL_PAUSE=punctuation`; where a sentence is done in `reading`, what was typed so far, with
+    /// `OGURA_EVAL_PAUSE=sentence` (see `SentenceEnd`, which the session asks too)
+    static func pausesAfter(_ key: Character, reading: String = "", _ environment: [String: String]) -> Bool {
+        switch environment["OGURA_EVAL_PAUSE"] {
+        case "punctuation": ",.!?])".contains(key)
+        case "sentence": SentenceEnd.isDone(reading)
+        default: false
+        }
     }
 
     /// Where the evaluations pause, for the first line of a report
@@ -92,6 +101,7 @@ final class TypingPauses {
         switch environment["OGURA_EVAL_PAUSE"] {
         case "0": "none"
         case "punctuation": "after punctuation and before Enter"
+        case "sentence": "where a sentence is done and before Enter"
         default: "before Enter"
         }
     }

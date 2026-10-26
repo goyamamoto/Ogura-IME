@@ -352,14 +352,49 @@ func readingCaretPassesThroughACapitalizedWord() {
         "きょうはYamamotosanにあいま|す", "きょうはYamamotosanにあい|ます", "きょうはYamamotosanにあ|います", "きょうはYamamotosanに|あいます",
         "きょうはYamamotosan|にあいます", "きょうはYamamotosa|nにあいます", "きょうはYamamotos|anにあいます", "きょうはYamamoto|sanにあいます"
     ])
-    // What is typed goes in at the caret, and Backspace takes the letter before it
+    // What is typed goes in at the caret as letters (inside a word shown in letters), and what is shown after the caret
+    // stays; Backspace takes the letter before it
     type("ne", into: session)
-    #expect(host.withCaret == "きょうはYamamotone|さんいあいます")
+    #expect(host.withCaret == "きょうはYamamotone|sanにあいます")
     #expect(session.handle(backspace))
     #expect(session.handle(backspace))
-    #expect(host.withCaret == "きょうはYamamoto|さんいあいます")
+    #expect(host.withCaret == "きょうはYamamoto|sanにあいます")
     #expect(session.handle(backspace))
-    #expect(host.withCaret == "きょうはYamamot|さんいあいます")
+    #expect(host.withCaret == "きょうはYamamot|sanにあいます")
+}
+
+/// Keys typed with ← into a word shown in letters, and what is shown then: the word typed, how often ← is pressed, the
+/// keys typed there, the reading with the caret
+private struct TypedInsideLetters: Sendable {
+    var word: String
+    var lefts: Int
+    var keys: String
+    var shown: String
+}
+
+private let typedInsideLetters = [
+    TypedInsideLetters(word: "Claude", lefts: 1, keys: "k", shown: "Claudk|e"),
+    TypedInsideLetters(word: "Claude", lefts: 1, keys: "ka", shown: "Claudka|e"),
+    TypedInsideLetters(word: "Claude", lefts: 2, keys: "k", shown: "Clauk|de"),
+    TypedInsideLetters(word: "Claude", lefts: 2, keys: "ka", shown: "Clauka|de"),
+    // A letter left out, put in
+    TypedInsideLetters(word: "Clade", lefts: 2, keys: "u", shown: "Clau|de"),
+    TypedInsideLetters(word: "Clade", lefts: 4, keys: "a", shown: "Ca|lade"),
+    TypedInsideLetters(word: "Gogle", lefts: 4, keys: "o", shown: "Go|ogle"),
+    TypedInsideLetters(word: "Aple", lefts: 3, keys: "p", shown: "Ap|ple")
+]
+
+@MainActor
+@Test("英字で見えている語の中で打ったキーは英字のまま入り、カーソルより後ろの見えているものを変えない（Clade → Claude）", .enabled(if: hasZenzaiWeights), arguments: typedInsideLetters.indices)
+func keysTypedInsideAWordShownInLettersGoInAsLetters(row: Int) {
+    let typed = typedInsideLetters[row]
+    let (session, host) = makeSession(learned: true)
+    type(typed.word, into: session)
+    for _ in 0 ..< typed.lefts {
+        #expect(session.handle(KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 123)))
+    }
+    type(typed.keys, into: session)
+    #expect(host.withCaret == typed.shown)
 }
 
 @MainActor
@@ -486,4 +521,28 @@ func lettersCandidateMovesByKeys() {
         }
         #expect(shown == ["GitHub|にpushした", "GitHu|bにpushした", "GitH|ubにpushした", "GitHu|bにpushした", "GitHub|にpushした", "GitHubに|pushした"], "\(shown)")
     }
+}
+
+@MainActor
+@Test("入力の最後の文節にも、その読みの変換が並ぶ（公開前に の後の 使用するべきです。に 試用するべきです。）", .enabled(if: hasZenzaiWeights))
+func lastClauseListsTheConversionsOfItsReading() {
+    let next = KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 124)
+    let space = KeyEventCore(modifierFlags: [], characters: " ", charactersIgnoringModifiers: " ", keyCode: 49)
+    let (session, host) = makeSession(learned: true)
+    type("koukaimaenishiyousurubekidesu.", into: session)
+    #expect(session.handle(space))
+    // → to the clause that ends the input
+    for _ in 0 ..< 8 where !host.rest.isEmpty {
+        #expect(session.handle(next))
+    }
+    #expect(host.focused.contains("使用"), "\(host.before)|\(host.focused)|\(host.rest)")
+    guard case .selecting(let candidates, _) = session.candidateWindow else {
+        Issue.record("The candidates should show for the last clause")
+        return
+    }
+    let texts = candidates.map(\.text)
+    // The conversion of what is left lists mostly shorter clauses, which are not listed for this one: the homophones
+    // come from the converter's own candidates for the clause's reading
+    #expect(texts.first == host.focused, "\(texts)")
+    #expect(texts.contains(host.focused.replacingOccurrences(of: "使用", with: "試用")), "\(texts)")
 }

@@ -1,3 +1,4 @@
+#if canImport(ContinuationMLX)
 import ContinuationMLX
 @testable import Core
 import Foundation
@@ -128,3 +129,4 @@ func conversionOnceTypingStopsDecidesAfresh() {
     #expect(result.paused == "ラテを飲みます", "shown \(result.shown)")
     #expect(result.committed == result.paused)
 }
+#endif

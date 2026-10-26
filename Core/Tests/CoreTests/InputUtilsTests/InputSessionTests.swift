@@ -203,7 +203,7 @@ struct InputSessionTests {
         #expect(macHost.inserted.joined() == "korehaWindowsです")
     }
 
-    @Test("BackSpace の後も英字の語は英字のまま表示し、1文字ずつ消す")
+    @Test("BackSpace の後も英字の語は英字のまま表示し、1文字ずつ消す", .enabled(if: systemHasSpellChecker))
     func backspaceKeepsLatinWords() {
         let (session, host) = self.makeSession(liveConversion: true)
         self.type("korehaWindowsdesu", into: session)
@@ -274,7 +274,7 @@ struct InputSessionTests {
         #expect(session.inputState == .none)
     }
 
-    @Test("日本語らしくない入力は、最初の Space で打った英字のまま表示し、Enter でそのまま確定する")
+    @Test("日本語らしくない入力は、最初の Space で打った英字のまま表示し、Enter でそのまま確定する", .enabled(if: systemHasSpellChecker))
     func latinInputPreviewAndCommit() {
         for liveConversion in [false, true] {
             let (session, host) = self.makeSession(liveConversion: liveConversion)
@@ -286,7 +286,7 @@ struct InputSessionTests {
         }
     }
 
-    @Test("文の途中の英単語や大文字で始まる語は英字のまま変換する（butahapigdesu → 豚はpigです）")
+    @Test("文の途中の英単語や大文字で始まる語は英字のまま変換する（butahapigdesu → 豚はpigです）", .enabled(if: systemHasSpellChecker))
     func latinWordInsideJapanese() {
         // Live conversion: Enter commits what is shown
         let (session, host) = self.makeSession(liveConversion: true)
@@ -352,7 +352,7 @@ struct InputSessionTests {
         #expect(!session.handle(self.escape))
     }
 
-    @Test("ライブ変換で変換されて見える入力の Esc は、ひらがなに戻し、もう一度押すと消す。続けて打つとまたライブ変換で見える")
+    @Test("ライブ変換で変換されて見える入力の Esc は、ひらがなに戻し、もう一度押すと消す。続けて打つとまたライブ変換で見える", .enabled(if: systemHasSpellChecker))
     func escapeShowsReadingBeforeClearing() {
         let (session, host) = self.makeSession(liveConversion: true)
         self.type("kyouhaiitenkidesu", into: session)
@@ -463,7 +463,7 @@ struct InputSessionTests {
         #expect(plainHost.markedText.isEmpty)
     }
 
-    @Test("読みの中のカーソルは、英字のまま残る語の手前で止まらず語の中を一字ずつ動き、かなの途中（きょ、てんき）にも立てる")
+    @Test("読みの中のカーソルは、英字のまま残る語の手前で止まらず語の中を一字ずつ動き、かなの途中（きょ、てんき）にも立てる", .enabled(if: systemHasSpellChecker))
     func caretMovesThroughLatinWordsAndInsideKana() {
         let left = self.keyCode(123)
         let right = self.keyCode(124)
@@ -574,7 +574,7 @@ struct InputSessionTests {
         #expect(host.inserted == ["Apple"])
     }
 
-    @Test("ライブ変換では、先頭の大文字で始まる語の後は自動でかなに戻る")
+    @Test("ライブ変換では、先頭の大文字で始まる語の後は自動でかなに戻る", .enabled(if: systemHasSpellChecker))
     func uppercaseStartsLatinWordWithLiveConversion() {
         let (session, host) = self.makeSession(liveConversion: true)
         self.type("Applewotukau", into: session)

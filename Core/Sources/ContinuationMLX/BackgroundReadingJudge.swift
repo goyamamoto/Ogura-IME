@@ -24,4 +24,8 @@ public final class BackgroundReadingJudge: ReadingJudge, @unchecked Sendable {
     public func scores(of readings: [String]) -> [Float]? {
         self.lock.withLock { self.judge }?.scores(of: readings)
     }
+
+    public func capitalScores(of readings: [String]) -> [Float]? {
+        self.lock.withLock { self.judge }?.capitalScores(of: readings)
+    }
 }

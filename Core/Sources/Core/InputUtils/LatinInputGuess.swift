@@ -203,12 +203,17 @@ public enum LatinInputGuess {
     /// elsewhere no word is known. The conversions off the main thread are those of the learned identification layer,
     /// which does not ask it (see `SegmentsManager.convertsInBackground`)
     public static func systemKnownWordOnMainThread(_ input: String) -> String? {
+        #if canImport(AppKit)
         guard Thread.isMainThread else {
             return nil
         }
         return MainActor.assumeIsolated {
             Self.systemKnownWord(input)
         }
+        #else
+        // No spell checker to ask: the learned identification layer does not need one
+        return nil
+        #endif
     }
 
     /// Words looked up while typing, so the spell checker is asked about each part of the input only once

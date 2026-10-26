@@ -1,0 +1,4 @@
+module CSeccomp [system] {
+    umbrella header "shim.h"
+    link "seccomp"
+}

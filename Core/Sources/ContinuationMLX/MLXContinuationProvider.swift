@@ -184,9 +184,7 @@ public struct MLXContinuationProvider: ContinuationProvider {
     }
 
     /// Marks that separate sentences. Brackets and quotation marks are not included: 「。」 right after a context that ends with 「）」, and 「「」 right after 「。」, are natural, so they are not blocked
-    private static let fillerCharacters: Set<Character> = [
-        "。", "、", "，", "．", ",", ".", "!", "?", "！", "？", "…", "‥", "・", ":", ";", "：", "；"
-    ]
+    private static let fillerCharacters: Set<Character> = SentenceEnd.allMarks.union(["、", "，", ",", "…", "‥", "・", ":", ";", "：", "；"])
 
     /// Whether the text is made only of whitespace, newlines, and sentence separator marks
     static func isFiller(_ text: String) -> Bool {

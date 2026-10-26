@@ -137,17 +137,11 @@ public enum ContinuationPrompt {
         return trimmed
     }
 
-    /// Sentence terminators. A Latin period counts as a terminator only when whitespace or the end of the text follows it (so "e.g." and "3.5" are not split)
-    static let sentenceTerminators: Set<Character> = ["。", "！", "？", "!", "?"]
-
-    /// Whether the character at the index ends a sentence
+    /// Whether the character at the index ends a sentence (see `SentenceEnd`: a Latin period only where the text ends or
+    /// whitespace or a closing bracket follows it, so "e.g." and "3.5" are not split)
     static func isSentenceTerminator(at index: String.Index, in text: String) -> Bool {
-        let character = text[index]
-        if Self.sentenceTerminators.contains(character) {
-            return true
-        }
         let next = text.index(after: index)
-        return character == "." && (next == text.endIndex || text[next].isWhitespace)
+        return SentenceEnd.ends(text[index], before: next == text.endIndex ? nil : text[next])
     }
 
     /// Splits the text into sentences (each terminator stays with its sentence). A newline also separates sentences
@@ -259,7 +253,7 @@ public enum ContinuationPrompt {
     /// If the context ends with punctuation and the continuation also starts with punctuation (「。。」, 「。、」), drops the punctuation at the start of the continuation.
     /// If the context ends mid-sentence, a continuation that starts with 「、」 is natural, so it is left as is
     public static func trimmingBoundaryPunctuation(_ text: String, after context: String) -> String {
-        let punctuation: Set<Character> = ["。", "、", "，", "．", ",", ".", "!", "?", "！", "？", ";", ":", "；", "："]
+        let punctuation: Set<Character> = SentenceEnd.allMarks.union(["、", "，", ",", ";", ":", "；", "："])
         guard let last = context.last(where: { !$0.isWhitespace }), punctuation.contains(last) else {
             return text
         }

@@ -135,7 +135,7 @@ func pauseShowsTheLastLatinWordWhole(row: Int) {
 }
 
 @MainActor
-@Test("入力の終わりの英単語: 変換キーでも同じ（最初の候補がその語、Enter で確定）", arguments: latinWords.indices)
+@Test("入力の終わりの英単語: 変換キーでも同じ（最初の候補がその語、Enter で確定）", .enabled(if: systemHasSpellChecker), arguments: latinWords.indices)
 func convertKeyFinishesTheLastLatinWord(row: Int) {
     let word = latinWords[row]
     let typing = Typing(zenzai: false, identifier: word.identifier)

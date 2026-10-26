@@ -4,13 +4,18 @@ import Foundation
 import MLXLMCommon
 
 /// A `ReadingJudge` run by Core ML on the Neural Engine: a small encoder (a ModernBERT-Ja reranker trained on readings)
-/// whose model takes `input_ids` and `attention_mask` of a fixed length and gives `score`. The directory holds the model
-/// (model.mlmodelc as compiled, or model.mlpackage to compile) and its tokenizer (tokenizer.json, tokenizer_config.json)
+/// whose model takes `input_ids` and `attention_mask` of a fixed length and gives `score`. The capital head (see
+/// `ReadingJudge.capitalScores`) is a model of its own beside it, with the same inputs, that gives `score_alone`. The
+/// directory holds the model (model.mlmodelc as compiled, or model.mlpackage to compile), the capital head when there
+/// is one (capital.mlmodelc or capital.mlpackage) and the tokenizer of both (tokenizer.json, tokenizer_config.json)
 public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
     private let model: MLModel
     private let tokenizer: any MLXLMCommon.Tokenizer
     private let length: Int
     private let padToken: Int
+    /// The model that gives `score_alone` (see `ReadingJudge.capitalScores`): the capital head's own, else the judge's
+    /// model when it has that output too, else none
+    private let capitalModel: MLModel?
     private let lock = NSLock()
 
     /// Loads the model in `directory` and waits for it
@@ -29,42 +34,79 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
         guard let result = loaded.result else {
             throw ContinuationError.failed("判定のモデルを読み込めませんでした")
         }
-        let (tokenizer, compiled) = try result.get()
-        try self.init(tokenizer: tokenizer, compiledModel: compiled)
+        let files = try result.get()
+        try self.init(tokenizer: files.tokenizer, compiledModel: files.model, capitalModel: files.capital)
     }
 
     /// Loads the model in `directory`
     public static func load(directory: URL) async throws -> CoreMLReadingJudge {
-        let (tokenizer, compiled) = try await Self.files(in: directory)
-        return try CoreMLReadingJudge(tokenizer: tokenizer, compiledModel: compiled)
+        let files = try await Self.files(in: directory)
+        return try CoreMLReadingJudge(tokenizer: files.tokenizer, compiledModel: files.model, capitalModel: files.capital)
     }
 
-    /// The tokenizer in `directory`, and the model compiled: as shipped, or compiled now
-    private static func files(in directory: URL) async throws -> (any MLXLMCommon.Tokenizer, URL) {
+    /// What a judge's directory holds: the tokenizer, the model compiled, and the capital head compiled when the
+    /// directory has one
+    private struct Files {
+        let tokenizer: any MLXLMCommon.Tokenizer
+        let model: URL
+        let capital: URL?
+    }
+
+    /// The files in `directory`, the models as shipped or compiled now
+    private static func files(in directory: URL) async throws -> Files {
         let tokenizer = try await TransformersTokenizerLoader().load(from: directory)
-        let compiled = directory.appendingPathComponent("model.mlmodelc", isDirectory: true)
-        if FileManager.default.fileExists(atPath: compiled.path) {
-            return (tokenizer, compiled)
+        func compiled(_ name: String) async throws -> URL? {
+            let shipped = directory.appendingPathComponent("\(name).mlmodelc", isDirectory: true)
+            if FileManager.default.fileExists(atPath: shipped.path) {
+                return shipped
+            }
+            let package = directory.appendingPathComponent("\(name).mlpackage")
+            return FileManager.default.fileExists(atPath: package.path) ? try await MLModel.compileModel(at: package) : nil
         }
-        return (tokenizer, try await MLModel.compileModel(at: directory.appendingPathComponent("model.mlpackage")))
+        guard let model = try await compiled("model") else {
+            throw ContinuationError.failed("判定のモデルがありません")
+        }
+        return Files(tokenizer: tokenizer, model: model, capital: try await compiled("capital"))
     }
 
-    private init(tokenizer: any MLXLMCommon.Tokenizer, compiledModel compiled: URL) throws {
+    private init(tokenizer: any MLXLMCommon.Tokenizer, compiledModel compiled: URL, capitalModel capital: URL?) throws {
         let configuration = MLModelConfiguration()
-        // Not the CPU alone: the model is in fp16, which overflows there
+        // Not the CPU alone: the models are in fp16, which overflows there
         configuration.computeUnits = .cpuAndNeuralEngine
         let model = try MLModel(contentsOf: compiled, configuration: configuration)
-        guard let shape = model.modelDescription.inputDescriptionsByName["input_ids"]?.multiArrayConstraint?.shape, let length = shape.last?.intValue,
-              let padToken = tokenizer.convertTokenToId("<pad>") else {
+        guard let length = Self.length(of: model), let padToken = tokenizer.convertTokenToId("<pad>") else {
             throw ContinuationError.failed("判定のモデルの形が分かりません")
         }
         self.model = model
         self.tokenizer = tokenizer
         self.length = length
         self.padToken = padToken
+        if let capital {
+            let head = try MLModel(contentsOf: capital, configuration: configuration)
+            guard Self.length(of: head) == length, head.modelDescription.outputDescriptionsByName["score_alone"] != nil else {
+                throw ContinuationError.failed("大文字の判定のモデルの形が分かりません")
+            }
+            self.capitalModel = head
+        } else {
+            self.capitalModel = model.modelDescription.outputDescriptionsByName["score_alone"] != nil ? model : nil
+        }
+    }
+
+    /// How many tokens `model` takes
+    private static func length(of model: MLModel) -> Int? {
+        model.modelDescription.inputDescriptionsByName["input_ids"]?.multiArrayConstraint?.shape.last?.intValue
     }
 
     public func scores(of readings: [String]) -> [Float]? {
+        self.outputs(of: readings, named: "score", by: self.model)
+    }
+
+    public func capitalScores(of readings: [String]) -> [Float]? {
+        self.capitalModel.flatMap { self.outputs(of: readings, named: "score_alone", by: $0) }
+    }
+
+    /// The output `name` of `model` for each of `readings`
+    private func outputs(of readings: [String], named name: String, by model: MLModel) -> [Float]? {
         self.lock.lock()
         defer {
             self.lock.unlock()
@@ -81,8 +123,8 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
                 mask[index] = NSNumber(value: index < tokens.count ? 1 : 0)
             }
             guard let input = try? MLDictionaryFeatureProvider(dictionary: ["input_ids": ids, "attention_mask": mask]),
-                  let output = try? self.model.prediction(from: input),
-                  let score = output.featureValue(for: "score")?.multiArrayValue?[0].floatValue else {
+                  let output = try? model.prediction(from: input),
+                  let score = output.featureValue(for: name)?.multiArrayValue?[0].floatValue else {
                 return nil
             }
             scores.append(score)
@@ -100,8 +142,8 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
         return [first] + tokens.suffix(self.length - 1)
     }
 
-    /// The tokenizer and the compiled model loaded by the task `init` waits for
+    /// The files loaded by the task `init` waits for
     private final class Loaded: @unchecked Sendable {
-        var result: Result<(any MLXLMCommon.Tokenizer, URL), any Error>?
+        var result: Result<Files, any Error>?
     }
 }

@@ -120,6 +120,18 @@ public enum UserAction {
 
     /// Key code reserved for "continue writing" (F19). You can make a key on your keyboard send this code.
     public static let continuationKeyCode: UInt16 = 80
+    /// What the keys that type a space type (Ctrl+Shift+Space the full-width one, Option+Space the one of Space's
+    /// setting): the space as a character typed
+    public static func typedSpace(fullWidth: Bool) -> [InputPiece] {
+        [.character(fullWidth ? "　" : " ")]
+    }
+    /// The space `pieces` are, when they are what a key that types a space types (see `typedSpace`)
+    public static func typedSpace(in pieces: [InputPiece]) -> String? {
+        guard pieces.count == 1, case .character(let character) = pieces[0], character == " " || character == "　" else {
+            return nil
+        }
+        return String(character)
+    }
 
     // This kind of code can only get complex, so disable the lint
     // swiftlint:disable:next cyclomatic_complexity
@@ -240,6 +252,22 @@ public enum UserAction {
             }
         }
 
+        if eventCore.keyCode == 49, inputLanguage == .japanese {
+            // The keys that type a space, where Space converts: a character typed, so it goes into a reading being typed
+            // (the other states: see `InputState`). In English both keys stay the app's
+            switch eventCore.modifierFlags {
+            case [.control, .shift]:
+                // Ctrl+Shift+Space: the full-width space whatever Space's width setting is (MS-IME's key for it, and
+                // the macOS input method's with its Windows-like keys)
+                return .input(Self.typedSpace(fullWidth: true))
+            case [.option]:
+                // Option+Space: the space Space types with nothing typed, of the setting's width (the macOS input
+                // method's key for a space typed into a reading, full-width there)
+                return .input(Self.typedSpace(fullWidth: !Config.TypeHalfSpace().value))
+            default:
+                break
+            }
+        }
         if eventCore.modifierFlags.contains(.control), eventCore.keyCode != 51 {
             // After handling the known Control shortcuts through logicalKey,
             // pass undefined Control combinations to the host app before handling the physical keys below
@@ -254,13 +282,13 @@ public enum UserAction {
         case 48: // Tab
             return .tab
         case 49: // Space
-            switch (Config.TypeHalfSpace().value, eventCore.modifierFlags.contains(.shift)) {
-            case (true, true), (false, false):
-                // Full-width space (U+3000)
-                return .space(prefersFullWidthWhenInput: true)
-            case (true, false), (false, true):
+            if eventCore.modifierFlags.contains(.shift) {
+                // Shift+Space is a half-width space whatever the setting is (the full-width one is Ctrl+Shift+Space,
+                // above): one key for each width, so that neither depends on the setting
                 return .space(prefersFullWidthWhenInput: false)
             }
+            // Space alone follows the setting: full-width (U+3000) unless it is set to half-width
+            return .space(prefersFullWidthWhenInput: !Config.TypeHalfSpace().value)
         case 51: // Delete
             if eventCore.modifierFlags.contains(.control) {
                 return .forget

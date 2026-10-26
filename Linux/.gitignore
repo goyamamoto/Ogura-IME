@@ -1,0 +1,9 @@
+.build/
+build/
+converter/
+*.gguf
+*.onnx
+resources/ReadingJudge/
+resources/ScriptModel
+resources/genmai
+resources/Dictionary

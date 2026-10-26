@@ -1,0 +1,4 @@
+module COnnxRuntime [system] {
+    umbrella header "shim.h"
+    link "onnxruntime"
+}

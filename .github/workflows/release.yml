@@ -1,11 +1,13 @@
-# Build the distributable pkg on GitHub's macOS runners: the same ./pkgbuild.sh --unsigned as on a developer's Mac
-# (ad-hoc signed app in an unsigned pkg; see docs/development.md for how users install it).
+# Build what a release holds on GitHub's runners: the pkg for the Mac with the same ./pkgbuild.sh --unsigned as on a
+# developer's Mac (ad-hoc signed app in an unsigned pkg; see docs/development.md for how users install it), and the deb
+# packages for Ubuntu 26.04 (arm64 and amd64) with Linux/packaging, in a container of that release.
 #
-# - Run it by hand from the Actions tab: the pkg is attached to the run as an artifact.
-# - Push a tag v<version>: the pkg is also attached to a DRAFT release of that tag, to be reviewed and published by hand.
+# - Run it by hand from the Actions tab: the packages are attached to the run as artifacts.
+# - Push a tag v<version>: they are also attached to a DRAFT release of that tag, to be reviewed and published by hand.
 #
-# The genmai GGUF is not in the repository: Tools/build_genmai_gguf.sh downloads it from this repository's release
-# genmai-0.1.1-gguf and checks its SHA-256.
+# The model weights are not in the repository. Tools/build_genmai_gguf.sh downloads the Mac's genmai GGUF from this
+# repository's release genmai-0.1.1-gguf, and the Linux models come from its release linux-models-1; both are checked
+# against their SHA-256.
 name: Release package
 
 on:
@@ -63,19 +65,149 @@ jobs:
           path: build/pkg/Ogura-*-unsigned.pkg
           if-no-files-found: error
 
-      - name: Draft a release for the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      # The Linux models package holds the same dictionary
+      - uses: actions/upload-artifact@v4
+        with:
+          name: supplement-dictionary
+          path: Ogura/Resources/Dictionary/supplement
+          if-no-files-found: error
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    timeout-minutes: 180
+    env:
+      WORK: /var/tmp/ogura-build
+    steps:
+      - name: Install what the first steps need
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y sudo procps curl ca-certificates gnupg lsb-release git
+
+      - uses: actions/checkout@v4
+
+      - name: Install the build tools and the Swift toolchain
+        run: DESKTOP=0 bash Linux/tools/vm/provision.sh
+
+      - name: Build llama.cpp
+        run: bash Linux/tools/build_llama.sh "$WORK"
+
+      - name: Build the packages
+        run: OGURA_WORK="$WORK" bash Linux/packaging/build_deb.sh "$WORK/stage" "$WORK/packages"
+
+      - name: Run the server's tests
+        run: |
+          export PATH=/opt/swift/usr/bin:$PATH OGURA_ZENZAI=1
+          swift test --package-path Linux/server --scratch-path "$WORK/server-tests" \
+            -Xlinker "-L$WORK/llama/lib" -Xlinker -rpath -Xlinker "$WORK/llama/lib"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ogura-deb-${{ matrix.arch }}
+          path: /var/tmp/ogura-build/packages/*.deb
+          if-no-files-found: error
+
+  linux-models:
+    needs: pkg # the supplementary dictionary is built there
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: supplement-dictionary
+          path: Ogura/Resources/Dictionary/supplement
+
+      - name: Fetch the models of the release linux-models-1
         env:
           GH_TOKEN: ${{ github.token }}
-        # A rebuild of the same tag replaces the package of its draft; a published release is never changed
+        run: gh release download linux-models-1 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/models-downloads"
+
+      - name: Build the models package
         run: |
+          bash Linux/tools/models/prepare_models.sh "$RUNNER_TEMP/models-downloads" "$RUNNER_TEMP/models"
+          bash Linux/packaging/build_models_deb.sh "$RUNNER_TEMP/stage-models" "$RUNNER_TEMP/packages" "$RUNNER_TEMP/models"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ogura-deb-models
+          path: ${{ runner.temp }}/packages/*.deb
+          if-no-files-found: error
+
+  # The packages as a user installs them, in a new Ubuntu: every file as packaged, and a sentence converted with the
+  # language models while the server keeps itself from the network
+  linux-check:
+    needs: [linux, linux-models]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: ubuntu:26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ogura-deb-${{ matrix.arch }}
+          path: packages
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Ogura-deb-models
+          path: packages
+
+      - name: Install the packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./packages/ogura-models_*.deb ./packages/ogura-server_*.deb ./packages/ibus-ogura_*.deb
+          dpkg -V ogura-models ogura-server ibus-ogura
+
+      - name: Convert a sentence
+        run: |
+          /usr/libexec/ogura/ogura-cli --cpu devices
+          typed="$(/usr/libexec/ogura/ogura-cli --cpu --wait type kyouhagithubnipushsita. | tail -n 1)"
+          echo "$typed"
+          test "${typed#*$(printf '\t')}" = "今日はGitHubにpushした。"
+
+  release:
+    needs: [pkg, linux, linux-models, linux-check]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Ogura-*
+          merge-multiple: true
+          path: packages
+
+      - name: Draft a release for the tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # A rebuild of the same tag replaces the packages of its draft; a published release is never changed
+        run: |
+          ls -l packages
           draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
           case "$draft" in
             none)
-              gh release create "$GITHUB_REF_NAME" build/pkg/Ogura-*-unsigned.pkg \
+              gh release create "$GITHUB_REF_NAME" packages/* \
                 --draft --title "Ogura ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md ;;
             true)
-              gh release upload "$GITHUB_REF_NAME" build/pkg/Ogura-*-unsigned.pkg --clobber
+              gh release upload "$GITHUB_REF_NAME" packages/* --clobber
               gh release edit "$GITHUB_REF_NAME" --notes-file .github/release-notes.md ;;
             *)
               echo "The release $GITHUB_REF_NAME is already published; push a new tag for a new build" >&2

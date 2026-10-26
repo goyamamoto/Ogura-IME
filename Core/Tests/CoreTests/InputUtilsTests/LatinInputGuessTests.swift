@@ -48,7 +48,7 @@ private func knownWord(_ input: String) -> String? {
 }
 
 @MainActor
-@Test func latinCandidateAppearsWhenConverting() {
+@Test(.enabled(if: systemHasSpellChecker)) func latinCandidateAppearsWhenConverting() {
     let manager = SegmentsManager(
         kanaKanjiConverter: KanaKanjiConverter.withDefaultDictionary(),
         applicationDirectoryURL: freshTestLearningDirectory(),

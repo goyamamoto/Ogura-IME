@@ -4,7 +4,7 @@ Ogura のアプリには次の成果物が入っています。ライセンス�
 
 ## Ogura 本体
 
-- Ogura: MIT License（`LICENSE-ogura.txt`）。[azooKey on macOS](https://github.com/azooKey/azooKey-Desktop)（Copyright (c) 2025 Miwa Keita）をベースにしています。
+- Ogura: GNU General Public License v3.0（`LICENSE-ogura.txt`）。[azooKey on macOS](https://github.com/azooKey/azooKey-Desktop)（Copyright (c) 2025 Miwa Keita、MIT License）をベースにしています。azooKey on macOS 由来の部分の著作権表示と MIT License の本文は `LICENSE-azooKey-on-macOS.txt` にあります
 
 ## かな漢字変換
 
@@ -20,8 +20,9 @@ Ogura のアプリには次の成果物が入っています。ライセンス�
 
 ## 半角英字の識別
 
-- 読みの判定機: hotchpotch 氏の japanese-reranker-xsmall-v2（MIT）を読みの組で追加学習したもの。元の cl-nagoya/ruri-v3-pt-30m（名古屋大学 CL 研究室、Apache License 2.0）と sbintuitions/modernbert-ja-30m（SB Intuitions、MIT）の表示とライセンス本文は `../ReadingJudge/` にあります。追加学習した重みは Apache License 2.0
-- 英単語とローマ字を見分けるモデルと語彙表（`../ScriptModel/`）: Ogura の一部（MIT License）
+- 読みの判定機: hotchpotch 氏の japanese-reranker-xsmall-v2（MIT）を読みの組で追加学習したもの。元の cl-nagoya/ruri-v3-pt-30m（名古屋大学 CL 研究室、Apache License 2.0）と sbintuitions/modernbert-ja-30m（SB Intuitions、MIT）の表示とライセンス本文は `../ReadingJudge/` にあります。追加学習した重みは Ogura の一部（GNU General Public License v3.0）
+- 英単語とローマ字を見分けるモデルと語彙表（`../ScriptModel/`）: Ogura の一部（GNU General Public License v3.0）
+- 大文字で始めて打ったときだけ英字の候補にする地名の一覧（`../ScriptModel/capital_names.tsv`）: [GeoNames](https://www.geonames.org) の国名、アメリカ・カナダ・オーストラリアの州名、人口 50 万人以上の都市名から作成。GeoNames は [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。変更点: 1 語で 4 文字以上の名前に絞り、小文字にし、日本の都市と語彙表にある語を除いています。この一覧も CC BY 4.0 です
 
 ## 続きを書く
 

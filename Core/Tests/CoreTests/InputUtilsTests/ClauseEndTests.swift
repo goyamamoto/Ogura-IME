@@ -30,7 +30,7 @@ private func typedInput(_ keys: String, back: Int = 0) -> TypedInput? {
 }
 
 @MainActor
-@Test func testRulesSplitLatinWordsAtTheClauseEnd() throws {
+@Test(.enabled(if: systemHasSpellChecker)) func testRulesSplitLatinWordsAtTheClauseEnd() throws {
     var input = try #require(typedInput("korehawindowsdesu"))
     #expect(RuleBasedScriptIdentifier().segment(input).latinWords.map(\.keys) == [6 ..< 13])
     input.clauseEnd = 10

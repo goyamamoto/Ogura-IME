@@ -31,15 +31,11 @@ private func makeEvent(
 }
 
 @Test func testOptionPunctuationMappings() async throws {
-    let defaults = Config.userDefaults
     let key = Config.PunctuationStyle.key
-    let originalData = defaults.data(forKey: key)
+    let originalData = Config.data(forKey: key)
     defer {
-        if let data = originalData {
-            defaults.set(data, forKey: key)
-        } else {
-            defaults.removeObject(forKey: key)
-        }
+        // Nothing set before: the setting is removed
+        Config.set(originalData, forKey: key)
     }
 
     let option: KeyEventCore.ModifierFlag = [.option]

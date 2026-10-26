@@ -132,7 +132,8 @@ fi
 # Everything the app loads at run time must be in the bundle: the two conversion models, the personalization n-gram model,
 # the reading judge, the supplementary dictionary, the Latin identification model, the license notices, llama.cpp
 for f in Resources/genmai/ggml-model-Q5_K_M.gguf Resources/ggml-model-Q5_K_M.gguf Resources/lm_c_abc.marisa \
-         Resources/ReadingJudge/model.mlmodelc Resources/Dictionary/supplement/supplement.louds Resources/ScriptModel \
+         Resources/ReadingJudge/model.mlmodelc Resources/ReadingJudge/capital.mlmodelc \
+         Resources/Dictionary/supplement/supplement.louds Resources/ScriptModel \
          Resources/Licenses/NOTICE.md Frameworks/llama.framework; do
     if [ ! -e "${APP_PATH}/Contents/${f}" ]; then
         echo "アプリに ${f} が入っていません"

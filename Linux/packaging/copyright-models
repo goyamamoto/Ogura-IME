@@ -1,0 +1,35 @@
+ogura-models: what it holds, and its licences
+
+The weights of the two language models are stored in llama.cpp's Q8_0 (Linux/tools/models of Ogura's source), which a processor
+multiplies faster; the files keep the names the input logic looks for.
+
+genmai/ggml-model-Q5_K_M.gguf
+  genmai-310M v1.0.0 (subdiox; trained from Miwa Keita's zenz-v2.5-medium), its weights in single precision converted to
+  GGUF in Q8_0. CC BY-SA 4.0; the converted model is CC BY-SA 4.0 too
+
+ggml-model-Q5_K_M.gguf
+  zenz-v3.2-small (Miwa Keita), from the distributor's GGUF (Q5_K_M) at commit c67e03e, stored again in Q8_0. Shown
+  there as Apache License 2.0 at that time, and as CC BY-SA 4.0 since
+
+ReadingJudge
+  Ogura's reading judge: japanese-reranker-xsmall-v2 (hotchpotch, MIT License) fine-tuned on pairs of readings, exported to
+  ONNX. It comes from ruri-v3-pt-30m (CL Research Group in Nagoya, Japan, Apache License 2.0) and modernbert-ja-30m
+  (Copyright (c) 2025 SB Intuitions, MIT License). The fine-tuned weights are part of Ogura: GNU General Public License
+  v3.0, Copyright Go Yamamoto. See ReadingJudge/README.md and LICENSE-apache-2.0.txt (ruri-v3-pt-30m's)
+
+ScriptModel
+  Ogura's model that tells Latin words from romaji, and its word lists: part of Ogura, GNU General Public License v3.0
+
+ScriptModel/capital_names.tsv
+  Place names taken as words only when typed with a capital: made from GeoNames (https://www.geonames.org), CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/), its country names, the states and provinces of the United States,
+  Canada and Australia, and the cities of 500,000 people or more. Changed: names of one word and four letters or more,
+  in lower case, without the cities of Japan and the words of the word list. The list is CC BY 4.0 too
+
+Dictionary/supplement
+  Made from Mozc's open-source dictionary: BSD 3-Clause License, with words from IPAdic (Nara Institute of Science and
+  Technology) and the Okinawa dictionary. See LICENSE-mozc.txt and LICENSE-mozc-dictionary.txt there
+
+WordCuts/phrases.tsv
+  Where the phrases of the converter's dictionary (Apache License 2.0) and of the supplement are cut into words, made from
+  those dictionaries

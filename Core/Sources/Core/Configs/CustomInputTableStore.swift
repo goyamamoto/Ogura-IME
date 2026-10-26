@@ -12,9 +12,13 @@ public enum CustomInputTableStore {
     private static let fileName = "custom_input_table.tsv"
 
     static var directoryURL: URL {
+        #if os(Linux)
+        return AppContainer.applicationSupportDirectoryURL().appendingPathComponent(directoryName, isDirectory: true)
+        #else
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return base.appendingPathComponent(appSupportSubdir, isDirectory: true)
             .appendingPathComponent(directoryName, isDirectory: true)
+        #endif
     }
 
     static var fileURL: URL {

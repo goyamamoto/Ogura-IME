@@ -62,7 +62,7 @@ extension InputSession {
             return "末尾の言い直し"
         }
         // The same sentence (4 or more script characters) appears twice
-        let terminators = CharacterSet(charactersIn: "。！？!?.").union(.whitespacesAndNewlines)
+        let terminators = CharacterSet(charactersIn: String(SentenceEnd.allMarks)).union(.whitespacesAndNewlines)
         let sentences = ContinuationPrompt.sentences(in: text)
             .map { $0.trimmingCharacters(in: terminators) }
             .filter { language.weight(of: $0) >= 4 }
@@ -126,9 +126,7 @@ extension InputSession {
     }
 
     /// Marks that end or separate sentences: an output made only of these is a way to close the sentence, not symbols
-    private static let sentenceMarks: Set<Character> = [
-        "。", "、", "，", "．", ",", ".", "!", "?", "！", "？", "…", "‥", "・", ":", ";", "：", "；"
-    ]
+    private static let sentenceMarks: Set<Character> = SentenceEnd.allMarks.union(["、", "，", ",", "…", "‥", "・", ":", ";", "：", "；"])
 
     /// How much text (script characters, see `ContinuationPrompt.Language.weight`) found elsewhere in the context counts as a
     /// repeated sentence in `removingRepeatedPrefix`
@@ -166,7 +164,7 @@ extension InputSession {
     }
 
     /// Clause separators
-    private static let clauseSeparators: Set<Character> = ["。", "！", "？", "!", "?", "、", "，", ",", ".", ";", ":", "\n"]
+    private static let clauseSeparators: Set<Character> = SentenceEnd.allMarks.union(["、", "，", ",", ";", ":", "\n"])
 
     /// The last clause of the context (earlier clauses are included until it has 4 or more script characters). Trailing separators and whitespace are excluded
     static func trailingClause(of context: String, language: ContinuationPrompt.Language) -> String? {

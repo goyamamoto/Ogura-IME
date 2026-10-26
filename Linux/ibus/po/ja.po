@@ -1,0 +1,73 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: ibus-ogura\n"
+"Language: ja\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Input mode"
+msgstr "入力モード"
+
+msgid "Hiragana"
+msgstr "ひらがな"
+
+msgid "Latin letters"
+msgstr "英数"
+
+msgid "Japanese input by language models on this computer"
+msgstr "このコンピュータの言語モデルで変換する日本語入力"
+
+msgid "Convert while typing (live conversion)"
+msgstr "打つそばから変換して表示する（ライブ変換）"
+
+msgid "Key bindings"
+msgstr "キー操作"
+
+msgid "MS-IME"
+msgstr "MS-IME"
+
+msgid "macOS"
+msgstr "macOS 標準"
+
+msgid "Type half-width spaces"
+msgstr "スペースを半角で入れる"
+
+msgid "Type half-width symbols"
+msgstr "記号を半角で入れる"
+
+msgid "Punctuation"
+msgstr "句読点"
+
+msgid "Japanese comma and full stop"
+msgstr "、と。"
+
+msgid "Comma and Japanese full stop"
+msgstr "，と。"
+
+msgid "Japanese comma and period"
+msgstr "、と．"
+
+msgid "Comma and period"
+msgstr "，と．"
+
+msgid "Learning"
+msgstr "学習"
+
+msgid "Learn"
+msgstr "学習する"
+
+msgid "Learn nothing new"
+msgstr "新しくは学習しない"
+
+msgid "Do not use what was learned"
+msgstr "学習を使わない"
+
+msgid "Conversion model"
+msgstr "変換のモデル"
+
+msgid "genmai (more accurate)"
+msgstr "genmai（正確さ優先）"
+
+msgid "zenz-v3.2-small (faster)"
+msgstr "zenz-v3.2-small（速さ優先）"

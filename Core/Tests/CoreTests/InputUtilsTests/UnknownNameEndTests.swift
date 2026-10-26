@@ -1,3 +1,4 @@
+#if canImport(ContinuationMLX)
 import ContinuationMLX
 @testable import Core
 import Foundation
@@ -164,3 +165,4 @@ func clearlyJapaneseReadsACapitalAsKana(row: Int) {
     let sentence = clearlyJapanese[row]
     #expect(committed(sentence.keys) == sentence.committed, "\(sentence.keys)")
 }
+#endif

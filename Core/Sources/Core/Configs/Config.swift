@@ -2,23 +2,31 @@ import Foundation
 
 /// namespace for `Config`
 public enum Config {
+    #if os(Linux)
+    /// The settings file in the user's configuration folder
+    public static let storage = SettingsFile(url: XDGDirectory.config.appendingPathComponent("ogura/settings.json", isDirectory: false))
+    #else
     /// Inside the sandbox this is the settings file in the app's own container (the App Group suite is not used)
     nonisolated(unsafe) public static let userDefaults: UserDefaults = .standard
+    private static var storage: UserDefaults {
+        Self.userDefaults
+    }
+    #endif
 
     public static func object(forKey key: String) -> Any? {
-        Self.userDefaults.object(forKey: key)
+        Self.storage.object(forKey: key)
     }
 
     public static func data(forKey key: String) -> Data? {
-        Self.userDefaults.data(forKey: key)
+        Self.storage.data(forKey: key)
     }
 
     public static func string(forKey key: String) -> String? {
-        Self.userDefaults.string(forKey: key)
+        Self.storage.string(forKey: key)
     }
 
     public static func set(_ value: Any?, forKey key: String) {
-        Self.userDefaults.set(value, forKey: key)
+        Self.storage.set(value, forKey: key)
     }
 }
 

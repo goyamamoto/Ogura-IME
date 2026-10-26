@@ -1,0 +1,29 @@
+ogura-server, ibus-ogura and fcitx5-ogura: what they hold, and its licences
+
+Ogura (the server and the input methods): GNU General Public License v3.0.
+  Copyright (c) Go Yamamoto
+  The parts from azooKey on macOS, which Ogura is based on: MIT License, Copyright (c) 2025 Miwa Keita
+
+In the server:
+  AzooKeyKanaKanjiConverter (Miwa Keita and others): MIT License. A fork, github.com/goyamamoto/AzooKeyKanaKanjiConverter
+  Its dictionary (azooKey_dictionary_storage): Apache License 2.0
+  Its emoji dictionary (azooKey_emoji_dictionary_storage): from Mozc's emoji data (Copyright 2010-2018, Google Inc.,
+    BSD 3-Clause License), Unicode's emoji data and CLDR annotations (Unicode, Inc., Unicode License V3) and azooKey's
+    own readings (MIT License)
+  Its character n-gram tokenizer (ku-nlp/gpt2-small-japanese-char): CC BY-SA 4.0
+  swift-tokenizers (ensan-hcl; a fork of Hugging Face's swift-transformers): Apache License 2.0
+  Jinja (John Mai): MIT License
+  SwiftyMarisa (Vladimir Solomenchuk): BSD License, with marisa-trie (Susumu Yata): BSD 2-Clause License
+  swift-collections, swift-algorithms, swift-numerics (Apple): Apache License 2.0
+  The Swift runtime and Foundation (Apple and the Swift project authors): Apache License 2.0 with Runtime Library Exception
+  ICU, in Foundation (Unicode, Inc. and others): Unicode License V3
+
+Next to the server:
+  llama.cpp (The ggml authors; azooKey's release b4846, built from its source): MIT License, with llamafile's matrix
+    products (Mozilla Foundation): MIT License
+
+Used from the system, not in these packages: IBus and fcitx5 (LGPL-2.1-or-later), ONNX Runtime (MIT License), libseccomp
+(LGPL-2.1), JSON for Modern C++ (Niels Lohmann, MIT License; its headers are compiled into the input methods).
+
+The texts of the licences are in /usr/share/common-licenses (the GNU General Public License v3.0 as GPL-3), and in the
+source's LICENSE, LICENSES and Ogura/Resources/Licenses.

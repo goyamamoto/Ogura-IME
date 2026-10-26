@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import KanaKanjiConverterModuleWithDefaultDictionary
 import Testing
@@ -234,3 +235,4 @@ struct DataProtectionTests {
         #expect(sibling.isEmpty, "nothing may be written outside the memory directory")
     }
 }
+#endif

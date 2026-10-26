@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 /// Typing and its conversion: when a key waits for the conversion (see `InputSession.fallsFarBehind`). Numbers only
 let typingLog = Logger(subsystem: "org.if0.inputmethod.ogura", category: "typing")

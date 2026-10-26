@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component>
+  <name>org.if0.inputmethod.Ogura</name>
+  <description>Ogura</description>
+  <exec>@CMAKE_INSTALL_FULL_LIBEXECDIR@/ogura/ibus-engine-ogura --ibus</exec>
+  <version>@PROJECT_VERSION@</version>
+  <author>Go Yamamoto</author>
+  <license>MIT</license>
+  <textdomain>ibus-ogura</textdomain>
+  <engines>
+    <engine>
+      <name>ogura</name>
+      <language>ja</language>
+      <license>MIT</license>
+      <author>Go Yamamoto</author>
+      <icon>ogura</icon>
+      <layout>default</layout>
+      <longname>Ogura</longname>
+      <description>Japanese input by language models on this computer</description>
+      <rank>50</rank>
+      <symbol>あ</symbol>
+      <icon_prop_key>InputMode</icon_prop_key>
+    </engine>
+  </engines>
+</component>

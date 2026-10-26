@@ -54,6 +54,19 @@ public enum InputState: Sendable, Hashable {
                 return (.fallthrough, .fallthrough)
             }
         }
+        if event.modifierFlags.contains(.control), case .input(let pieces) = userAction, UserAction.typedSpace(in: pieces) != nil {
+            // Ctrl+Shift+Space types its space into a reading being typed only, where it is shown as marked text. Under
+            // this key macOS takes no insertion of a single character from an input method: with nothing typed the key
+            // is the app's, and on a conversion shown, whose commit can be a single character, it does nothing
+            switch self {
+            case .none:
+                return (.fallthrough, .fallthrough)
+            case .composing:
+                break
+            case .attachDiacritic, .previewing, .selecting, .unicodeInput:
+                return (.consume, .fallthrough)
+            }
+        }
         if event.modifierFlags.contains(.control) {
             switch userAction {
             case .unknown where self == .composing || self == .previewing || self == .selecting:
@@ -68,6 +81,10 @@ public enum InputState: Sendable, Hashable {
             case .input(let string):
                 switch inputLanguage {
                 case .japanese:
+                    if let space = UserAction.typedSpace(in: string) {
+                        // Option+Space with nothing typed: the space goes in directly, as Space's does
+                        return (.insertWithoutMarkedText(space), .fallthrough)
+                    }
                     return (.appendPieceToMarkedText(string), .transition(.composing))
                 case .english:
                     // Insert directly
@@ -163,6 +180,14 @@ public enum InputState: Sendable, Hashable {
             case .space:
                 if inputLanguage == .english {
                     return (.appendToMarkedText(" "), .fallthrough)
+                } else if event.modifierFlags.contains(.shift) {
+                    // Shift+Space types a space into the reading, not converted and not committed (a model number, a
+                    // phone number, a name written with a space). It is the half-width space whatever Space's width
+                    // setting is, here as with nothing typed; the full-width one is Ctrl+Shift+Space and the one of the
+                    // setting's width Option+Space, which come as characters typed (see `UserAction`). Space converts.
+                    // MS-IME and ATOK convert here with Shift+Space too; their half-width space typed into a composition
+                    // is Ctrl+Space, which macOS takes for itself (the previous input source)
+                    return (.appendPieceToMarkedText([.character(" ")]), .fallthrough)
                 } else if liveConversionEnabled {
                     return (.enterCandidateSelectionMode, .transition(.selecting))
                 } else {

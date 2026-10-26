@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Testing
 
@@ -19,3 +20,4 @@ func infoPlistDeclaresCapsLockSwitching() throws {
         #expect(properties["TICapsLockLanguageSwitchCapable"] as? Bool == true, "\(mode) does not declare it")
     }
 }
+#endif

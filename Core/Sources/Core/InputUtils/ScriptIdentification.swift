@@ -121,6 +121,20 @@ struct TypedInput {
         }
         return lastN ? kana + "ん" : kana
     }
+
+    /// Whether the keys from `index` on, read as romaji on their own, start with ん (the n of nd or nn): what follows
+    /// a word written as letters that ends there would start with ん, as no Japanese word does
+    func startsWithSyllabicN(from index: Int) -> Bool {
+        guard index + 1 < self.keys.count, self.keys[index] == "n" else {
+            return false
+        }
+        var text = ComposingText()
+        for offset in index ... index + 1 {
+            let key = Character(self.keys[offset].lowercased())
+            text.insertAtCursorPosition([.init(piece: .key(intention: nil, input: key, modifiers: []), inputStyle: self.elements[offset].inputStyle)])
+        }
+        return text.convertTarget.hasPrefix("ん")
+    }
 }
 
 /// Which parts of the input are Latin words: the identification layer's answer
@@ -163,7 +177,7 @@ struct ScriptSegmentation {
     struct ShorterWord: Equatable {
         /// The keys of the word as decided
         var word: Range<Int>
-        /// The shorter word, from the same start or one key later, with the spelling to write
+        /// The shorter word, from the same start or a later one, with the spelling to write
         var shorter: LatinInputGuess.Span
         /// The probability that the keys are the shorter word
         var probability: Double
@@ -175,6 +189,18 @@ struct ScriptSegmentation {
         /// The word as decided took the first letter or two of that kana (PayPals|ha for PayPal|sha): the checks ask less
         /// of the shorter word (see `SegmentsManager.kanaHeadMargin`)
         var tookKanaHead = false
+        /// Starts after a kana the word's first keys spell on their own, and has letters romaji leaves unread (the v of
+        /// tov in v1tov2, read as と and v): such letters are a word of their own however unlikely the model finds them
+        /// (see `ScriptTaggerLattice.keepingStrandedLatin`)
+        var afterKana = false
+        /// A capital on its own the model finds unlikely (A in Agata), offered all the same: only the sentence tells a
+        /// name from a letter and a noun (血液型はA型です, Agataさんが来ました). The checks score it with the reading
+        /// judge's capital head (see `ReadingJudge.capitalScores`)
+        var capitalAloneUnlikely = false
+        /// A capital on its own the model does not find unlikely (the O of the second Ogata in
+        /// Ogataさんの血液型はOgataです): compared as any shorter word, and where that comparison keeps the word as it
+        /// is, by the capital head as well (see `SegmentsManager.endingEarlier`)
+        var capitalAlone = false
     }
 
     struct LongerWord: Equatable {
@@ -184,6 +210,10 @@ struct ScriptSegmentation {
         var longer: LatinInputGuess.Span
         /// The probability that the keys are the longer word
         var probability: Double
+        /// A capital on its own read on as a name (Ito in Itosanngatanntoushimasu: Itoさん, not I都さん), offered whatever
+        /// the model gives it. The checks score it with the reading judge's capital head (see
+        /// `ReadingJudge.capitalScores`)
+        var capitalReadOn = false
     }
 
     struct PossibleWord: Equatable {

@@ -54,12 +54,14 @@ Ogura の値は、各問題の読みをローマ字で一打ずつ打ち、Enter
 
 macOS 15 以降、Apple Silicon の Mac が必要です。「続きを書く」で Apple の端末内モデルを使うには macOS 26 以降が必要です。
 
+Linux 版（試用版）もあります。Ubuntu 26.04 の IBus と fcitx5 で、同じ変換と半角英字の識別を使えます。インストールと Mac 版との違いは [Linux/README.md](Linux/README.md) を参照してください。
+
 ## インストール
 
 Apple Silicon の Mac と macOS 15 以降で動きます。[Releases](https://github.com/goyamamoto/Ogura-IME/releases) の pkg を開いてインストールします（管理者のパスワードを求められます）。pkg は Apple の Developer ID で署名していないので、初めて開くときに macOS が止めます。「システム設定」>「プライバシーとセキュリティ」の一番下に出る「このまま開く」を押すと進みます。ターミナルから入れる場合、この手順は要りません。
 
 ```sh
-sudo installer -pkg ~/Downloads/Ogura-1.1.3-unsigned.pkg -target /
+sudo installer -pkg ~/Downloads/Ogura-1.1.4-unsigned.pkg -target /
 ```
 
 インストールしたアカウントでは、すぐに入力ソースの一覧に Ogura が出ます。ほかのアカウントでは、ログインし直すと出ます。一覧に出ないときは、ログアウトして再ログインしてください。
@@ -77,6 +79,7 @@ sudo installer -pkg ~/Downloads/Ogura-1.1.3-unsigned.pkg -target /
 - [半角英字の識別](docs/latin-identification.md): 英単語とローマ字の見分け方、学習データ、評価、苦手なこと
 - [データの扱い](docs/privacy.md): 入力した内容をどう扱うか（テストで固定している保証）
 - [開発](docs/development.md): ビルドとインストール、配布用 pkg、テスト、ツール、変換のスレッド
+- [Linux 版](Linux/README.md): インストール、キー操作、Mac 版との違い、仕組み（[開発](Linux/docs/development.md)）
 
 ## azooKey との関係
 
@@ -89,11 +92,13 @@ Ogura は azooKey on macOS（MIT ライセンス、Copyright (c) 2025 Miwa Keita
 
 ## 貢献について
 
-個人プロジェクトとして不定期に開発しています。Issue や Pull Request は歓迎しますが、返答や取り込みに時間がかかることがあります。変換エンジン自体の改善は [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) へ送るのが適切だと思います。
+個人プロジェクトとして不定期に開発しています。Issue は歓迎しますが、返答に時間がかかることがあります。変換エンジン自体の改善は [AzooKeyKanaKanjiConverter](https://github.com/azooKey/AzooKeyKanaKanjiConverter) へ送るのが適切だと思います。
 
 ## ライセンス
 
-MIT License。azooKey on macOS 由来の部分は Copyright (c) 2025 Miwa Keita、Ogura の固有の部分は Copyright (c) Go Yamamoto です。詳細は `LICENSE` を参照してください。
+Ogura 独自のコード（azooKey on macOS に加えた部分）は、1.1.4 から GNU General Public License v3.0（GPLv3）で公開しています。本文は `LICENSE` にあります。1.1.3 までの版は MIT License で公開しています。
+
+Ogura 独自の部分は Copyright (c) Go Yamamoto です。azooKey on macOS 由来の部分は Copyright (c) 2025 Miwa Keita で、MIT License のままです。その著作権表示と MIT License の本文を `LICENSES/MIT-azooKey-on-macOS.txt` に収めています。両方を合わせた Ogura 全体は、GPLv3 の条件で配布しています。
 
 Zenzai のモデルと言語モデルは submodule として取り込んでおり、それぞれのリポジトリのライセンスに従います。アプリに入っている第三者の成果物とライセンスの一覧は `Ogura/Resources/Licenses/NOTICE.md` にあり、ライセンスの本文とともにアプリにも同梱しています。
 
@@ -101,7 +106,7 @@ Zenzai のモデルと言語モデルは submodule として取り込んでお�
 
 Zenzai の既定のモデル genmai（subdiox 氏、CC BY-SA 4.0。Miwa Keita 氏の zenz-v2.5-medium（CC BY-SA 4.0）をもとに学習したもの）は、GGUF に変換したものをビルド時にアプリに入れます。変換したモデルも CC BY-SA 4.0 です。変換の内容は `Ogura/Resources/genmai/README.md` にあります。
 
-英単語とローマ字の見分けに使う読みの判定機（`Ogura/Resources/ReadingJudge`）は、hotchpotch 氏の japanese-reranker-xsmall-v2（MIT）を読みの組で追加学習したものです。その元の cl-nagoya/ruri-v3-pt-30m（名古屋大学 CL 研究室、Apache License 2.0）と sbintuitions/modernbert-ja-30m（SB Intuitions、MIT）の表示とライセンス本文を同じフォルダに収めています。追加学習した重みは Apache License 2.0 です。
+英単語とローマ字の見分けに使う読みの判定機（`Ogura/Resources/ReadingJudge`）は、hotchpotch 氏の japanese-reranker-xsmall-v2（MIT）を読みの組で追加学習したものです。その元の cl-nagoya/ruri-v3-pt-30m（名古屋大学 CL 研究室、Apache License 2.0）と sbintuitions/modernbert-ja-30m（SB Intuitions、MIT）の表示とライセンス本文を同じフォルダに収めています。追加学習した重みは Ogura の一部として GPLv3 です。
 
 ## 謝辞
 
