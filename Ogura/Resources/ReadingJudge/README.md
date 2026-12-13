@@ -8,8 +8,9 @@ language: ja
 `model.mlmodelc` in this folder is a small encoder that scores readings of typed keys: how likely the reading the user
 meant is against the other readings of the same keys (tokenをおくって against とけんをおくって, みねにのぼる against
 mineにのぼる). Ogura's naturalness checks for Latin words use it together with Zenzai (see `docs/latin-identification.md`).
-`capital.mlmodelc` is its capital head, a second model with the same inputs (see Training). Both run with Core ML on
-the Neural Engine. `tokenizer.json`, `tokenizer_config.json` and `special_tokens_map.json` are the tokenizer of the
+`capital.mlmodelc` is its capital head, a second model with the same inputs (see Training). `whole.mlmodelc`, a third
+model with the same inputs, scores whole readings for the choice among them (see Training). All three run with Core ML
+on the Neural Engine. `tokenizer.json`, `tokenizer_config.json` and `special_tokens_map.json` are the tokenizer of the
 model they were trained from.
 
 ## Lineage
@@ -52,8 +53,16 @@ model they were trained from.
   models trained from different random seeds decided differently were read the same way and added, in three rounds.
   The score is multiplied by a constant, so that its differences are as large as those the checks' margins were set
   with.
-- The weights were exported to Core ML, a model each: `model.mlmodelc` gives `score` (the first two rounds) and
-  `capital.mlmodelc` gives `score_alone` (the capital head).
+- A third model, for the choice among whole readings (see `docs/latin-identification.md`): the readings the
+  identification layer proposes for the same typed keys are scored together by the layer, Zenzai, this model and the
+  capital head, and the one meant has to come out first. The model is taught with that same question: a softmax over
+  the readings proposed for the same keys, on their weighted sum with the other scores fixed. It starts from the judge's
+  first score (japanese-reranker-xsmall-v2 trained as above) and goes on training. Its sentences have numbers after kana
+  (案2), English words in Japanese sentences, capitals, place and product names before a noun of one kanji (Mac機) and
+  Japanese words typed in romaji; a sentence still being typed is a reading that ends in "…". Its weights are the mean
+  of six runs that saw the sentences in different orders.
+- The weights were exported to Core ML, a model each: `model.mlmodelc` gives `score` (the first two rounds),
+  `capital.mlmodelc` gives `score_alone` (the capital head) and `whole.mlmodelc` gives `score` (the third model).
 
 ## Licenses and notices
 

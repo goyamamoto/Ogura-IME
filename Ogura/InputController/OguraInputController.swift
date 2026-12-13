@@ -184,23 +184,29 @@ class OguraInputController: IMKInputController, NSMenuItemValidation {
         self.refreshPredictionWindow()
     }
 
-    /// The client's line at a character of the marked text (an index into it, in UTF-16), in screen coordinates. A
-    /// client that knows no place for the character gets the marked text's start instead
+    /// The client's line at a character of the marked text (an index into it, in UTF-16), in screen coordinates, and
+    /// whether the client's text runs vertically there, from the same call. A client that knows no place for the
+    /// character gets the marked text's start instead, the orientation included. Asked at every refresh, so that the
+    /// windows follow a move between vertical and horizontal fields. Vertical text is placed against this line too,
+    /// not against `firstRect(forCharacterRange:actualRange:)`: Word answers that in vertical text with rectangles that
+    /// are no positions (sides smaller than a point, or 0,83023,0,-1)
     @MainActor
-    private func lineRect(atMarkedTextIndex index: Int = 0) -> CGRect {
+    private func lineRect(atMarkedTextIndex index: Int = 0) -> (rect: CGRect, isVertical: Bool) {
         var rect: NSRect = .zero
-        self.client()?.attributes(forCharacterIndex: index, lineHeightRectangle: &rect)
+        var attributes = self.client()?.attributes(forCharacterIndex: index, lineHeightRectangle: &rect)
         if rect == .zero, index != 0 {
-            self.client()?.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
+            attributes = self.client()?.attributes(forCharacterIndex: 0, lineHeightRectangle: &rect)
         }
-        return rect
+        let orientation = TextOrientation(clientAttributes: attributes, orientationKey: IMKTextOrientationName as String)
+        return (rect, orientation.isVertical)
     }
 
     @MainActor
     func refreshCandidateWindow() {
         switch self.session.candidateWindow {
         case .selecting(let candidates, let selectionIndex):
-            // Under the clause being converted, as the system's input methods and Mozc place them
+            // Under the clause being converted, as the system's input methods and Mozc place them (left of the
+            // client's line at the clause's start in vertical text)
             self.showCandidates(candidates, selectionIndex: selectionIndex, showIndex: true, at: self.focusedClauseLocation)
         case .composing(let candidates, let selectionIndex):
             self.showCandidates(candidates, selectionIndex: selectionIndex, showIndex: false, at: 0)
@@ -214,10 +220,12 @@ class OguraInputController: IMKInputController, NSMenuItemValidation {
     @MainActor
     private func showCandidates(_ candidates: [Candidate], selectionIndex: Int?, showIndex: Bool, at markedTextIndex: Int) {
         self.candidatesViewController.showCandidateIndex = showIndex
+        let line = self.lineRect(atMarkedTextIndex: markedTextIndex)
         self.candidatesViewController.updateCandidatePresentations(
             self.segmentsManager.makeCandidatePresentations(candidates),
             selectionIndex: selectionIndex,
-            lineRect: self.lineRect(atMarkedTextIndex: markedTextIndex)
+            lineRect: line.rect,
+            isVertical: line.isVertical
         )
         self.candidatesWindow.orderFront(nil)
     }
@@ -251,19 +259,23 @@ class OguraInputController: IMKInputController, NSMenuItemValidation {
         let candidates = texts.map { text in
             Candidate(text: text, value: 0, composingCount: .surfaceCount(text.count), lastMid: 0, data: [])
         }
+        let line = self.lineRect()
         self.predictionViewController.updateCandidatePresentations(
             candidates.map { .init(candidate: $0) },
             selectionIndex: nil,
-            lineRect: self.lineRect()
+            lineRect: line.rect,
+            isVertical: line.isVertical
         )
         if !self.liveConversionEnabled, self.candidatesWindow.isVisible {
-            self.positionPredictionWindowRightOfCandidateWindow()
+            self.positionPredictionWindowNextToCandidateWindow(isVertical: line.isVertical)
         }
         self.predictionWindow.orderFront(nil)
     }
 
+    /// Next to the candidate window, after it in reading order: on its right in horizontal text, on its left in
+    /// vertical text
     @MainActor
-    private func positionPredictionWindowRightOfCandidateWindow(gap: CGFloat = 8) {
+    private func positionPredictionWindowNextToCandidateWindow(isVertical: Bool, gap: CGFloat = 8) {
         // Use the screen that holds the center of the candidate window, which is the anchor.
         // predictionWindow.screen / candidatesWindow.screen can return the old display right
         // after a move between displays, so test the center point of the frame directly.
@@ -273,12 +285,19 @@ class OguraInputController: IMKInputController, NSMenuItemValidation {
             return
         }
 
-        let frame = WindowPositioning.frameRightOfAnchor(
-            currentFrame: WindowPositioning.Rect(self.predictionWindow.frame),
-            anchorFrame: WindowPositioning.Rect(anchorFrame),
-            screenRect: WindowPositioning.Rect(screen.visibleFrame),
-            gap: Double(gap)
-        )
+        let frame = isVertical
+            ? WindowPositioning.frameLeftOfAnchor(
+                currentFrame: WindowPositioning.Rect(self.predictionWindow.frame),
+                anchorFrame: WindowPositioning.Rect(anchorFrame),
+                screenRect: WindowPositioning.Rect(screen.visibleFrame),
+                gap: Double(gap)
+            )
+            : WindowPositioning.frameRightOfAnchor(
+                currentFrame: WindowPositioning.Rect(self.predictionWindow.frame),
+                anchorFrame: WindowPositioning.Rect(anchorFrame),
+                screenRect: WindowPositioning.Rect(screen.visibleFrame),
+                gap: Double(gap)
+            )
         self.predictionWindow.setFrame(frame.cgRect, display: true)
     }
 

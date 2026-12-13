@@ -5,8 +5,9 @@ import KanaKanjiConverterModuleWithDefaultDictionary
 // `SegmentsManager` asks it about the input and turns its answer into what the converter sees.
 // See docs/latin-identification.md.
 
-/// The keys of the input, as the identification layer reads them
-struct TypedInput {
+/// The keys of the input, as the identification layer reads them. Equal when every field is: what the layer reads of
+/// an input (see `TaggerLatticeMemo`)
+struct TypedInput: Equatable {
     /// The keys typed. The convert key's separator is not a key
     var keys: [Character] = []
     /// The input element of each key

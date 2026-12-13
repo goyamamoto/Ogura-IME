@@ -1,6 +1,6 @@
 # Ogura
 
-macOS と Linux 向けの日本語入力システムです（Linux 版は試用版）。[azooKey on macOS](https://github.com/azooKey/azooKey-Desktop) をベースに、端末内で動くニューラルかな漢字変換、打ったまま残る半角英字、MS-IME 互換のキー操作、端末内の言語モデルによる続きの書き足しを備えます。効率よく自然に日本語を入力できる環境を目指す個人プロジェクトで、特に、英語や専門用語の混じった文章を書くエンジニアや研究者を想定しています。
+macOS と Linux 向けの日本語入力システムです。[azooKey on macOS](https://github.com/azooKey/azooKey-Desktop) をベースに、端末内で動くニューラルかな漢字変換、打ったまま残る半角英字、MS-IME 互換のキー操作、端末内の言語モデルによる続きの書き足しを備えます。効率よく自然に日本語を入力できる環境を目指す個人プロジェクトで、特に、英語や専門用語の混じった文章を書くエンジニアや研究者を想定しています。
 
 ## コンセプト
 
@@ -54,16 +54,16 @@ Ogura の値は、各問題の読みをローマ字で一打ずつ打ち、Enter
 
 macOS 15 以降、Apple Silicon の Mac が必要です。「続きを書く」で Apple の端末内モデルを使うには macOS 26 以降が必要です。
 
-Linux 版（試用版）もあります。Ubuntu 26.04 の IBus と fcitx5 で、同じ変換と半角英字の識別を使えます。インストールと Mac 版との違いは [Linux/README.md](Linux/README.md) を参照してください。
+Linux 版もあります。Ubuntu 26.04 の IBus と fcitx5 で、同じ変換と半角英字の識別を使えます。インストールと Mac 版との違いは [Linux/README.md](Linux/README.md) を参照してください。
 
-Windows 版は、次の 1.1.5 で対応する予定です。
+Windows 版はプレビューとして準備しています。用意ができたら 1.1.5 のリリースに加えます。
 
 ## インストール
 
 Apple Silicon の Mac と macOS 15 以降で動きます。[Releases](https://github.com/goyamamoto/Ogura-IME/releases) の pkg を開いてインストールします（管理者のパスワードを求められます）。pkg は Apple の Developer ID で署名していないので、初めて開くときに macOS が止めます。「システム設定」>「プライバシーとセキュリティ」の一番下に出る「このまま開く」を押すと進みます。ターミナルから入れる場合、この手順は要りません。
 
 ```sh
-sudo installer -pkg ~/Downloads/Ogura-1.1.4-unsigned.pkg -target /
+sudo installer -pkg ~/Downloads/Ogura-1.1.5-unsigned.pkg -target /
 ```
 
 インストールしたアカウントでは、すぐに入力ソースの一覧に Ogura が出ます。ほかのアカウントでは、ログインし直すと出ます。一覧に出ないときは、ログアウトして再ログインしてください。

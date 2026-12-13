@@ -1,11 +1,10 @@
 import Core
 import Foundation
-import Glibc
-import LinuxSupport
 
-/// Serves the inputs of one user's apps on a Unix socket only that user can open. Everything about an input happens on
-/// the main actor, one request after another, as the Mac app's does; conversions made while typing run on their own
-/// thread (see `BackgroundConversionScheduler`)
+/// Serves the inputs of one user's apps on a Unix socket (on Windows a named pipe) only that user can open. Everything about
+/// an input happens on the main actor, one request after another, as the Mac app's does; conversions made while typing run
+/// on their own thread (see `BackgroundConversionScheduler`). How the bytes travel is the system's (`Listener`, `Channel`:
+/// UnixSocketTransport.swift, NamedPipeTransport.swift); what they say is the same everywhere
 @MainActor
 public final class Server {
     public enum Failure: Error, CustomStringConvertible {
@@ -28,80 +27,60 @@ public final class Server {
     private let engine: Engine
     private let path: String
     private let idleTime: TimeInterval
-    private var listener: Int32 = -1
-    private var lock: Int32 = -1
-    private var acceptSource: (any DispatchSourceRead)?
+    private let lock: Int32?
+    private var listener: Listener?
     private var idleTimer: (any DispatchSourceTimer)?
-    private var connections: [Int32: Connection] = [:]
+    private var connections: [ObjectIdentifier: Connection] = [:]
     /// Called once when no front end has been connected for the idle time, from its start or since the last one went
     public var onIdle: (@MainActor () -> Void)?
 
-    public init(engine: Engine, path: String, idleTime: TimeInterval = Server.defaultIdleTime) {
+    /// `path`: the socket's path, on Windows the pipe's name. `lock` (Linux): the one-server lock of `path` taken already
+    /// (see `takeLock`), else `start` takes it. On Windows the lock is `ServerLock`'s, which ogura-server takes first
+    public init(engine: Engine, path: String, idleTime: TimeInterval = Server.defaultIdleTime, lock: Int32? = nil) {
         self.engine = engine
         self.path = path
         self.idleTime = idleTime
+        self.lock = lock
     }
 
-    /// The socket's place: in the user's runtime folder, which only the user can enter
+    #if os(Linux)
+    /// Takes the one-server lock of `path` before the server is made, for a start that takes long (the GPU's check of
+    /// `--gpu`): a server the front end starts again meanwhile finds it held and ends at once, without checking the GPU
+    /// too. Nil when another server holds it
+    public static func takeLock(path: String) -> Int32? {
+        Listener.takeLock(path: path)
+    }
+    #endif
+
+    /// The socket's place: in the user's runtime folder, which only the user can enter. On Windows the pipe of the user
     public static func defaultPath() -> String? {
-        guard let runtime = ProcessInfo.processInfo.environment["XDG_RUNTIME_DIR"], runtime.hasPrefix("/") else {
-            return nil
-        }
-        return "\(runtime)/ogura/engine.sock"
+        Listener.defaultPath()
     }
 
     public func start() throws {
-        let directory = (self.path as NSString).deletingLastPathComponent
-        guard mkdir(directory, 0o700) == 0 || errno == EEXIST else {
-            throw Failure.cannotListen("\(directory): \(String(cString: strerror(errno)))")
+        #if os(Linux)
+        let listener = Listener(path: self.path, lock: self.lock)
+        #else
+        let listener = Listener(path: self.path)
+        #endif
+        try listener.start { [weak self] channel in
+            self?.accepted(channel)
         }
-        // One server at a time: the lock goes with the process, so a socket left behind is not in the way
-        self.lock = open("\(self.path).lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
-        guard self.lock >= 0, flock(self.lock, LOCK_EX | LOCK_NB) == 0 else {
-            throw Failure.alreadyRunning
-        }
-        unlink(self.path)
-        self.listener = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue) | Int32(SOCK_CLOEXEC.rawValue) | Int32(SOCK_NONBLOCK.rawValue), 0)
-        guard self.listener >= 0 else {
-            throw Failure.cannotListen(String(cString: strerror(errno)))
-        }
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(self.path.utf8)
-        guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
-            throw Failure.cannotListen("the path is too long")
-        }
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: bytes) }
-        let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(self.listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard bound == 0, chmod(self.path, 0o600) == 0, listen(self.listener, 16) == 0 else {
-            throw Failure.cannotListen(String(cString: strerror(errno)))
-        }
-        let source = DispatchSource.makeReadSource(fileDescriptor: self.listener, queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                self?.accept()
-            }
-        }
-        source.resume()
-        self.acceptSource = source
+        self.listener = listener
         // The front end that started the server connects within moments; one that went before it did leaves no one
         self.waitForIdleness()
     }
 
     public func stop() {
         // Accepting no more first: the last connection closed then does not wait for idleness again
-        self.acceptSource?.cancel()
+        self.listener?.stopAccepting()
         for connection in self.connections.values {
             connection.close()
         }
         self.connections = [:]
         self.idleTimer?.cancel()
         self.idleTimer = nil
-        unlink(self.path)
+        self.listener?.close()
         self.engine.commitLearningData()
     }
 
@@ -117,7 +96,7 @@ public final class Server {
                 self.idleTimer?.cancel()
                 self.idleTimer = nil
                 // A front end waiting to be accepted is one connected
-                self.accept()
+                self.listener?.acceptWaiting()
                 if self.connections.isEmpty {
                     self.onIdle?()
                 }
@@ -127,61 +106,51 @@ public final class Server {
         self.idleTimer = timer
     }
 
-    private func accept() {
-        while true {
-            let descriptor = accept4(self.listener, nil, nil, Int32(SOCK_CLOEXEC.rawValue) | Int32(SOCK_NONBLOCK.rawValue))
-            guard descriptor >= 0 else {
+    private func accepted(_ channel: Channel) {
+        self.idleTimer?.cancel()
+        self.idleTimer = nil
+        let connection = Connection(channel: channel, engine: self.engine)
+        let key = ObjectIdentifier(connection)
+        connection.onClose = { [weak self] in
+            guard let self else {
                 return
             }
-            guard ogura_peer_user(descriptor) == Int64(getuid()) else {
-                Glibc.close(descriptor)
-                continue
-            }
-            self.idleTimer?.cancel()
-            self.idleTimer = nil
-            self.connections[descriptor] = Connection(descriptor: descriptor, engine: self.engine) { [weak self] in
-                guard let self else {
-                    return
-                }
-                self.connections[descriptor] = nil
-                if self.connections.isEmpty, self.acceptSource?.isCancelled == false {
-                    self.waitForIdleness()
-                }
+            self.connections[key] = nil
+            if self.connections.isEmpty, self.listener?.isAccepting == true {
+                self.waitForIdleness()
             }
         }
+        self.connections[key] = connection
+        StartLog.first("first connection accepted")
+        connection.start()
     }
 }
 
 /// One front end's connection and its inputs
 @MainActor
 private final class Connection {
-    private let descriptor: Int32
+    private let channel: Channel
     private let engine: Engine
-    private let onClose: @MainActor () -> Void
-    private var source: (any DispatchSourceRead)?
-    private var writeSource: (any DispatchSourceWrite)?
+    var onClose: (@MainActor () -> Void)?
     private var reader = MessageReader()
-    private var unsent: [UInt8] = []
     private var inputs: [String: Input] = [:]
     private var greeted = false
     private var isClosed = false
 
-    init(descriptor: Int32, engine: Engine, onClose: @escaping @MainActor () -> Void) {
-        self.descriptor = descriptor
+    init(channel: Channel, engine: Engine) {
+        self.channel = channel
         self.engine = engine
-        self.onClose = onClose
-        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                self?.read()
+    }
+
+    func start() {
+        self.channel.start(
+            onReceive: { [weak self] bytes in
+                self?.received(bytes)
+            },
+            onEnd: { [weak self] in
+                self?.close()
             }
-        }
-        // The descriptor is closed once nothing watches it any more
-        source.setCancelHandler {
-            Glibc.close(descriptor)
-        }
-        source.resume()
-        self.source = source
+        )
     }
 
     func close() {
@@ -194,35 +163,25 @@ private final class Connection {
             input.session.deactivate()
         }
         self.inputs = [:]
-        self.writeSource?.cancel()
-        self.source?.cancel()
+        self.channel.close()
         self.engine.scheduleLearningDataCommit()
-        self.onClose()
+        self.onClose?()
     }
 
-    private func read() {
-        var bytes = [UInt8](repeating: 0, count: 64 * 1024)
-        while !self.isClosed {
-            let count = Glibc.read(self.descriptor, &bytes, bytes.count)
-            if count < 0, errno == EAGAIN || errno == EINTR {
-                break
-            }
-            guard count > 0 else {
-                self.close()
-                return
-            }
-            self.reader.append(bytes.prefix(count))
-            do {
-                while let message = try self.reader.next() {
-                    self.answer(message)
-                    if self.isClosed {
-                        return
-                    }
+    private func received(_ bytes: ArraySlice<UInt8>) {
+        guard !self.isClosed else {
+            return
+        }
+        self.reader.append(bytes)
+        do {
+            while let message = try self.reader.next() {
+                self.answer(message)
+                if self.isClosed {
+                    return
                 }
-            } catch {
-                self.close()
-                return
             }
+        } catch {
+            self.close()
         }
     }
 
@@ -245,7 +204,9 @@ private final class Connection {
             self.greeted = true
             reply = Reply()
         case .settings:
-            request.settings?.apply()
+            if let settings = request.settings {
+                self.engine.apply(settings)
+            }
             reply = Reply()
         case .close:
             if let context = request.context, let input = self.inputs.removeValue(forKey: context) {
@@ -264,6 +225,7 @@ private final class Connection {
         reply.id = request.id
         reply.context = request.context
         self.send(reply)
+        StartLog.first("first \(request.kind) answered")
     }
 
     private func answer(_ request: Request, for input: Input) -> Reply {
@@ -302,46 +264,6 @@ private final class Connection {
         guard !self.isClosed, let message = try? JSONEncoder().encode(reply) else {
             return
         }
-        self.unsent += MessageReader.frame(message)
-        self.write()
-    }
-
-    private func write() {
-        while !self.unsent.isEmpty {
-            let count = Glibc.send(self.descriptor, self.unsent, self.unsent.count, Int32(MSG_NOSIGNAL))
-            if count < 0, errno == EAGAIN {
-                self.writeWhenPossible()
-                return
-            }
-            if count < 0, errno == EINTR {
-                continue
-            }
-            guard count > 0 else {
-                self.close()
-                return
-            }
-            self.unsent.removeFirst(count)
-        }
-        self.writeSource?.cancel()
-        self.writeSource = nil
-    }
-
-    private func writeWhenPossible() {
-        guard self.writeSource == nil else {
-            return
-        }
-        // A front end that reads nothing does not make the server's memory grow
-        guard self.unsent.count < 16 * Protocol.longestMessage else {
-            self.close()
-            return
-        }
-        let source = DispatchSource.makeWriteSource(fileDescriptor: self.descriptor, queue: .main)
-        source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                self?.write()
-            }
-        }
-        source.resume()
-        self.writeSource = source
+        self.channel.write(MessageReader.frame(message))
     }
 }

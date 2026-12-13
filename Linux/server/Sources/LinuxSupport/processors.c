@@ -1,3 +1,5 @@
+// Linux: the processors as the kernel tells them (Windows: processors_windows.c)
+#ifndef _WIN32
 #define _GNU_SOURCE
 #include "LinuxSupport.h"
 #include <sched.h>
@@ -86,3 +88,4 @@ int ogura_choose_threads(int most) {
     setenv("OMP_THREAD_LIMIT", limit, 0);
     return threads;
 }
+#endif

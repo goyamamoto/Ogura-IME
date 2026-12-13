@@ -140,11 +140,13 @@ public enum UserAction {
         inputLanguage: InputLanguage,
         typeBackSlash: Bool? = nil,
         typeHalfWidthSymbols: Bool? = nil,
+        yenSignInJapaneseOnly: Bool? = nil,
         keyBindingStyle: Config.KeyBindingStyle.Value? = nil,
         continuationKeys: ContinuationKeys? = nil
     ) -> UserAction {
         let typeBackSlash = typeBackSlash ?? Config.TypeBackSlash().value
         let typeHalfWidthSymbols = typeHalfWidthSymbols ?? Config.TypeHalfWidthSymbols().value
+        let yenSignInJapaneseOnly = yenSignInJapaneseOnly ?? Config.YenSignInJapaneseOnly().value
         let keyBindingStyle = keyBindingStyle ?? Config.KeyBindingStyle().value
         let continuationKeys = continuationKeys ?? ContinuationKeys.current
         if continuationKeys.contains(.shiftTab), eventCore.modifierFlags == [.shift], eventCore.keyCode == 48 {
@@ -217,7 +219,10 @@ public enum UserAction {
             case ("¥", [.shift, .option]), ("¥", [.shift]), ("\\", [.shift, .option]), ("\\", [.shift]):
                 return .input(keyMap("|"))
             case ("¥", []), ("\\", []):
-                return if typeBackSlash {
+                // The user's choice of the backslash wins; otherwise Windows' convention (Config.YenSignInJapaneseOnly)
+                // makes the backslash where Latin letters or half-width symbols are typed
+                let backslash = typeBackSlash || (yenSignInJapaneseOnly && (inputLanguage == .english || typeHalfWidthSymbols))
+                return if backslash {
                     .input(keyMap("\\"))
                 } else {
                     .input(keyMap("¥"))

@@ -83,6 +83,15 @@ public struct Settings: Codable, Sendable, Equatable {
         case zenz
     }
 
+    /// What the 変換 and 無変換 keys do
+    public enum HenkanKeys: String, Codable, Sendable {
+        /// 変換 converts (as Space), 無変換 turns what is typed into katakana: the default
+        case convert
+        /// 変換 is the かな key (Lang1: hiragana) and 無変換 the 英数 key (Lang2: Latin letters), in every state, as
+        /// MS-IME can set them (IME-オン, IME-オフ) for keyboards whose thumb keys are 変換 and 無変換
+        case switchMode
+    }
+
     public var liveConversion: Bool?
     public var keys: Keys?
     public var halfWidthSpace: Bool?
@@ -90,6 +99,8 @@ public struct Settings: Codable, Sendable, Equatable {
     public var punctuation: Punctuation?
     public var learning: Learning?
     public var model: Model?
+    /// Absent: `convert`
+    public var henkanKeys: HenkanKeys?
 
     public init() {}
 }

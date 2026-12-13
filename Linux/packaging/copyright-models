@@ -12,19 +12,33 @@ ggml-model-Q5_K_M.gguf
   there as Apache License 2.0 at that time, and as CC BY-SA 4.0 since
 
 ReadingJudge
-  Ogura's reading judge: japanese-reranker-xsmall-v2 (hotchpotch, MIT License) fine-tuned on pairs of readings, exported to
-  ONNX. It comes from ruri-v3-pt-30m (CL Research Group in Nagoya, Japan, Apache License 2.0) and modernbert-ja-30m
-  (Copyright (c) 2025 SB Intuitions, MIT License). The fine-tuned weights are part of Ogura: GNU General Public License
+  Ogura's reading judge (judge.onnx) and its model for choosing among whole readings (whole.onnx):
+  japanese-reranker-xsmall-v2 (hotchpotch, MIT License) fine-tuned on readings, exported to ONNX. They come from
+  ruri-v3-pt-30m (CL Research Group in Nagoya, Japan, Apache License 2.0) and modernbert-ja-30m (Copyright (c) 2025
+  SB Intuitions, MIT License). The fine-tuned weights are part of Ogura: GNU General Public License
   v3.0, Copyright Go Yamamoto. See ReadingJudge/README.md and LICENSE-apache-2.0.txt (ruri-v3-pt-30m's)
 
 ScriptModel
-  Ogura's model that tells Latin words from romaji, and its word lists: part of Ogura, GNU General Public License v3.0
+  Ogura's model that tells Latin words from romaji, and its word lists: part of Ogura, GNU General Public License v3.0.
+  The word list (lexicon.tsv) and the letter statistics (latin.tsv, romaji.tsv) hold words and their counts taken from
+  many public texts together: Mozc's open-source dictionary, an English word list (Webster's Second International of
+  1934, whose copyright has lapsed according to its supplier), the manuals of Linux and macOS, Wikipedia's titles,
+  Debian's package descriptions, the Japanese translations of open-source applications and documents, and the text of
+  macOS's applications. The models (tagger.bin, neural.bin) were trained on these words and on sentences a local
+  language model wrote. No text of the sources is in them, and the sources are not kept apart
 
 ScriptModel/capital_names.tsv
   Place names taken as words only when typed with a capital: made from GeoNames (https://www.geonames.org), CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/), its country names, the states and provinces of the United States,
   Canada and Australia, and the cities of 500,000 people or more. Changed: names of one word and four letters or more,
-  in lower case, without the cities of Japan and the words of the word list. The list is CC BY 4.0 too
+  in lower case, without the cities of Japan and the words of the word list (Tools/script-model/build_capital_names.py).
+  The list is CC BY 4.0 too
+
+ScriptModel/common_words.tsv
+  Common English words, where a word typed with a capital may end before Japanese: chosen by word frequencies from
+  wordfreq (Robyn Speer, https://github.com/rspeer/wordfreq; its data is under CC BY-SA 4.0,
+  https://creativecommons.org/licenses/by-sa/4.0/), function words left out (Tools/script-model/make_common_words.py).
+  The list is CC BY-SA 4.0 too
 
 Dictionary/supplement
   Made from Mozc's open-source dictionary: BSD 3-Clause License, with words from IPAdic (Nara Institute of Science and

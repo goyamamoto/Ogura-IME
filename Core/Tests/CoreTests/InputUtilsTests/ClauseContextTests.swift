@@ -89,12 +89,13 @@ private struct ClauseSession {
         self.manager.getCleanLeftSideContext(maxCount: SegmentsManager.ContextLength.conversion)
     }
 
-    /// The conversion of the clause just made was given the app's left context and then the clauses before it, and the
-    /// app's alone as the app's (see `ConversionContexts.appLeft`)
+    /// The conversion of the clause just made was given the clauses before it after the app's left context, as words of
+    /// the same sentence (see `ConversionContexts.precedingWords`), and the app's alone as the app's
     func expectContextIsTheClausesBefore(_ after: String, sourceLocation: SourceLocation = #_sourceLocation) {
         let contexts = self.manager.lastConversionContexts
         let expected = self.host.before.isEmpty ? self.appLeft : (self.appLeft ?? "") + self.host.before
-        #expect(contexts?.left == expected, "after \(after): \(self.steps)", sourceLocation: sourceLocation)
+        let given = contexts.flatMap { $0.left == nil && $0.precedingWords.isEmpty ? nil : ($0.left ?? "") + $0.precedingWords.map(\.word).joined() }
+        #expect(given == expected, "after \(after): \(self.steps)", sourceLocation: sourceLocation)
         #expect(contexts?.appLeft == self.appLeft, "\(self.steps)", sourceLocation: sourceLocation)
     }
 

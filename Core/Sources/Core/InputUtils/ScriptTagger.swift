@@ -827,11 +827,21 @@ struct ScriptLexicon: Sendable {
     /// names whose letters may also be Japanese typed in romaji (Kenya, Hawaii), so that kenya stays けにゃ. A capital
     /// marks letters (see `ScriptTaggerLattice.keepingCapitalsLatin`)
     private let capitalSpellings: [String: String]
+    /// Common English words (common_words.tsv next to lexicon.tsv, one word in lower case per line, each an entry of
+    /// lexicon.tsv): the words a capital word may end at before kana (see `SegmentsManager.KnownCapitalWords`). The word
+    /// list itself has many strings that are no words (mel, ike, gog). Function words (no, me, be, is) are left out: a
+    /// function word is not followed by Japanese as a noun is (with them, Node版 became No + で版). Empty when the file is
+    /// not there
+    private let commonWords: Set<String>
 
     init(contentsOf url: URL) throws {
         self.spellings = try Self.read(url)
         let names = url.deletingLastPathComponent().appendingPathComponent("capital_names.tsv")
         self.capitalSpellings = FileManager.default.fileExists(atPath: names.path) ? try Self.read(names) : [:]
+        let common = url.deletingLastPathComponent().appendingPathComponent("common_words.tsv")
+        self.commonWords = FileManager.default.fileExists(atPath: common.path)
+            ? Set(try String(contentsOf: common, encoding: .utf8).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+            : []
     }
 
     private static func read(_ url: URL) throws -> [String: String] {
@@ -848,6 +858,19 @@ struct ScriptLexicon: Sendable {
     private func known(_ typed: String) -> String? {
         let word = typed.lowercased()
         return self.spellings[word] ?? (typed.first?.isUppercase == true ? self.capitalSpellings[word] : nil)
+    }
+
+    /// Whether `word`, in lower case, is an entry of the word list or of the capital names, whatever the capitals typed
+    /// (unlike `knownSpelling(of:)`, a capital name counts without its capital): for the known words typed with a
+    /// capital that the choice among whole readings counts (see `SegmentsManager.KnownCapitalWords`). The entries of
+    /// both files are in lower case
+    func hasEntry(_ word: String) -> Bool {
+        self.spellings[word] != nil || self.capitalSpellings[word] != nil
+    }
+
+    /// Whether `word`, in any case, is a common English word (see `commonWords`)
+    func isCommon(_ word: String) -> Bool {
+        self.commonWords.contains(word.lowercased())
     }
 
     /// How a known word is written, whatever the capitals typed (a capital name only when typed with its capital)
@@ -1320,7 +1343,132 @@ struct ScriptTaggerLattice {
     }
 }
 
+extension ScriptTaggerLattice {
+    /// The likeliest `limit` ways to read the keys: the Latin words of each, and its score
+    func best(_ limit: Int) -> [(words: [Range<Int>], score: Double)] {
+        struct Entry {
+            var score: Double
+            /// Where the last piece starts, and the entry before it
+            var start: Int
+            var previous: (tag: Int, index: Int)
+        }
+        let (count, tags) = (self.count, ScriptTaggerModel.tagCount)
+        let (romaji, begin) = (ScriptTag.japanese.rawValue, ScriptTag.latinBegin.rawValue)
+        guard count > 0, limit > 0 else {
+            return []
+        }
+        var entries = [[[Entry]]](repeating: [[Entry]](repeating: [], count: tags), count: count + 1)
+        func entering(_ position: Int, _ tag: Int) -> [(score: Double, previous: (tag: Int, index: Int))] {
+            guard position > 0 else {
+                return [(self.starts[tag], (0, 0))]
+            }
+            var all: [(score: Double, previous: (tag: Int, index: Int))] = []
+            for from in 0 ..< tags {
+                for (index, entry) in entries[position][from].enumerated() {
+                    all.append((entry.score + self.transitions[from * tags + tag], (from, index)))
+                }
+            }
+            return Array(all.sorted { $0.score > $1.score }.prefix(limit))
+        }
+        var words = [[(score: Double, previous: (tag: Int, index: Int))]](repeating: [], count: count)
+        for end in 1 ... count {
+            words[end - 1] = self.words[end - 1].isEmpty ? [] : entering(end - 1, begin)
+            entries[end][romaji] = entering(end - 1, romaji).map { Entry(score: $0.score + self.emissions[end - 1][romaji], start: end - 1, previous: $0.previous) }
+                .filter { $0.score > -.infinity }
+            for length in stride(from: 1, through: min(end, ScriptTaggerFeatures.maxWordLength), by: 1) where self.words[end - length].count >= length {
+                let start = end - length
+                let score = self.wordScore(start, length)
+                entries[end][Self.lastTag(ofWordOf: length)] += words[start].map { Entry(score: $0.score + score, start: start, previous: $0.previous) }
+            }
+            for tag in 0 ..< tags where tag != romaji {
+                entries[end][tag] = Array(entries[end][tag].filter { $0.score > -.infinity }.sorted { $0.score > $1.score }.prefix(limit))
+            }
+        }
+        var last: [(score: Double, tag: Int, index: Int)] = []
+        for tag in 0 ..< tags {
+            last += entries[count][tag].enumerated().map { ($0.element.score, tag, $0.offset) }
+        }
+        return last.sorted { $0.score > $1.score }.prefix(limit).map { path in
+            var words: [Range<Int>] = []
+            var (end, tag, index) = (count, path.tag, path.index)
+            while end > 0 {
+                let entry = entries[end][tag][index]
+                if tag != romaji {
+                    words.append(entry.start ..< end)
+                }
+                (end, tag, index) = (entry.start, entry.previous.tag, entry.previous.index)
+            }
+            return (words.reversed(), path.score)
+        }
+    }
+
+    /// The score of reading the keys with `words` (sorted) as Latin words; nil when a word is not one the lattice has
+    func score(of words: [Range<Int>]) -> Double? {
+        let tags = ScriptTaggerModel.tagCount
+        var (score, position, previous) = (0.0, 0, -1)
+        func enter(_ tag: Int) {
+            score += previous < 0 ? self.starts[tag] : self.transitions[previous * tags + tag]
+        }
+        func romaji(to end: Int) {
+            while position < end {
+                enter(ScriptTag.japanese.rawValue)
+                score += self.emissions[position][ScriptTag.japanese.rawValue]
+                previous = ScriptTag.japanese.rawValue
+                position += 1
+            }
+        }
+        for word in words {
+            guard word.lowerBound >= position, self.words[word.lowerBound].count >= word.count else {
+                return nil
+            }
+            romaji(to: word.lowerBound)
+            enter(ScriptTag.latinBegin.rawValue)
+            score += self.wordScore(word.lowerBound, word.count)
+            previous = Self.lastTag(ofWordOf: word.count)
+            position = word.upperBound
+        }
+        romaji(to: self.count)
+        return score
+    }
+}
+
 /// The identification layer by the learned tagger
+/// The lattices of the inputs an identifier read last (see `TaggerScriptIdentifier.rawLattice(for:)`), two at most, each
+/// with the whole input it was made of: the lattice depends only on the input (all of `TypedInput`, compared field by
+/// field) and on the identifier's models, which do not change. Two, so the thorough conversion once typing stops and a
+/// conversion while typing do not take each other's place. Safe to use from the main thread and the conversion thread
+final class TaggerLatticeMemo: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [(input: TypedInput, lattice: ScriptTaggerLattice)] = []
+    static let capacity = 2
+
+    /// The lattice made for `input` before, else what `make` makes, kept for the next time
+    func lattice(of input: TypedInput, _ make: () -> ScriptTaggerLattice) -> ScriptTaggerLattice {
+        if let kept = self.lock.withLock({ self.entries.first { $0.input == input }?.lattice }) {
+            return kept
+        }
+        // Made outside the lock: making it takes long, and another thread may read a lattice meanwhile
+        let lattice = make()
+        self.lock.withLock {
+            self.entries.removeAll { $0.input == input }
+            self.entries.append((input, lattice))
+            if self.entries.count > Self.capacity {
+                self.entries.removeFirst()
+            }
+        }
+        return lattice
+    }
+
+    func removeAll() {
+        self.lock.withLock { self.entries.removeAll() }
+    }
+
+    /// How many lattices are kept (for tests)
+    var count: Int {
+        self.lock.withLock { self.entries.count }
+    }
+}
+
 struct TaggerScriptIdentifier: ScriptIdentifier {
     let scorer: any ScriptScorer
     let decoding: ScriptTaggerDecoding
@@ -1463,8 +1611,21 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
         return secondPass.scorer.lattice(keys: input.keys, shape: self.conditionedShape(input, shape: shape))
     }
 
+    /// The lattice of `input` (see `rawLattice(for:shape:)`), made once for the same input: the conversion of a key reads
+    /// it for the segmentation and again for the readings to choose among (see `TaggerLatticeMemo`)
     func rawLattice(for input: TypedInput) -> ScriptTaggerLattice {
-        self.rawLattice(for: input, shape: self.shape(input))
+        self.lattices.lattice(of: input) {
+            self.rawLattice(for: input, shape: self.shape(input))
+        }
+    }
+
+    /// The lattices of the inputs read last (see `rawLattice(for:)`), shared by the copies of this identifier
+    let lattices = TaggerLatticeMemo()
+
+    /// Forgets the lattices made so far: once the input is committed, the converter's learning can change the analyses
+    /// they were made from
+    func forgetLattices() {
+        self.lattices.removeAll()
     }
 
     /// The model in `directory`: the linear one in tagger.bin, the neural one in neural.bin, or the neural one on top of
@@ -1499,6 +1660,29 @@ struct TaggerScriptIdentifier: ScriptIdentifier {
         let lexicon = try? ScriptLexicon(contentsOf: directory.appendingPathComponent("lexicon.tsv"))
         Self.loadedLexicons[directory] = lexicon
         return lexicon
+    }
+
+    /// Whether the lexicon knows `typed`, or each of its parts joined by hyphens
+    func knowsWord(_ typed: String) -> Bool {
+        self.lexicon?.spelling(of: typed) != nil || typed.split(separator: "-", omittingEmptySubsequences: false).allSatisfy { self.lexicon?.spelling(of: String($0)) != nil }
+    }
+
+    /// The likeliest `limit` ways to read `input`, and the reading with `other` as its Latin words when given, each with
+    /// its log-probability by the layer (see `SegmentsManager.readingClearlyBetter`). Nothing is ruled out: a capital can
+    /// be read as kana
+    func readings(of input: TypedInput, limit: Int, other: [Range<Int>]? = nil) -> [(words: [LatinInputGuess.Span], logProbability: Double, other: Bool)] {
+        // The model's own odds, without the decoding costs: what they guard is weighed by the choice of the reading
+        let lattice = self.rawLattice(for: input)
+        let logZ = lattice.sums().logZ
+        func spans(_ words: [Range<Int>]) -> [LatinInputGuess.Span] {
+            words.map { .init(word: self.writing(of: String(input.keys[$0])), keys: $0) }
+        }
+        let best = lattice.best(limit)
+        var readings = best.map { (words: spans($0.words), logProbability: $0.score - logZ, other: false) }
+        if let other, !best.contains(where: { $0.words == other }), let score = lattice.score(of: other) {
+            readings.append((spans(other), score - logZ, true))
+        }
+        return readings
     }
 
     func segment(_ input: TypedInput) -> ScriptSegmentation {

@@ -41,9 +41,20 @@ extension Settings {
     /// What Linux has otherwise than Core's defaults, when the settings say nothing
     static func applyLinuxDefaults() {
         Config.storage.keepsChanges = false
-        // A keyboard's backslash key is a backslash (the Mac's Japanese keyboard has ¥ there)
+        #if os(Windows)
+        // Windows' convention, as Microsoft IME types it (measured): the key that makes U+005C (¥ of a Japanese keyboard,
+        // ろ, \ of an English one) is ￥ while Japanese is typed with full-width symbols and a backslash in Latin letters
+        // and with half-width symbols. TypeBackSlash keeps Core's default (off): a user who sets it gets the backslash
+        // everywhere
+        if Config.object(forKey: Config.YenSignInJapaneseOnly.key) == nil {
+            Config.YenSignInJapaneseOnly().value = true
+        }
+        #else
+        // Linux: a keyboard's backslash key is a backslash in every mode (the Mac's Japanese keyboard has ¥ there).
+        // X11's and Mozc's conventions for it are a separate question
         if Config.object(forKey: Config.TypeBackSlash.key) == nil {
             Config.TypeBackSlash().value = true
         }
+        #endif
     }
 }

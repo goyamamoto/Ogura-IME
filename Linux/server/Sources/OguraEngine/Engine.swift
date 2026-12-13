@@ -30,6 +30,8 @@ public final class Engine {
     private var dictionary: UserDictionaryFile
     private let learningDataCommitScheduler = DebouncedActionScheduler()
     private static let learningDataCommitDelay: TimeInterval = 2
+    /// What 変換 and 無変換 do, for every input: the settings' `henkanKeys`
+    public private(set) var henkanKeys: Settings.HenkanKeys = .convert
 
     public init(options: Options = Options(), judgeInBackground: Bool = true) {
         Settings.applyLinuxDefaults()
@@ -37,9 +39,23 @@ public final class Engine {
         self.dictionary = UserDictionaryFile(url: options.dictionary)
         self.converter = KanaKanjiConverter.withDefaultDictionary()
         self.judge = OnnxReadingJudge(directory: options.resources.appendingPathComponent("ReadingJudge", isDirectory: true), inBackground: judgeInBackground)
+        #if os(Windows)
+        // No mode bits on Windows: the folder has the access of the user's profile it is in
+        try? FileManager.default.createDirectory(at: options.memory, withIntermediateDirectories: true)
+        #else
         try? FileManager.default.createDirectory(at: options.memory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        #endif
         if !self.refreshDictionary(), !CompiledUserDictionaryStore.hasExportedDictionary(memoryDirectoryURL: options.memory) {
+            StartLog.note("engine: the user's dictionary to build (the first start for this user)")
             try? CompiledUserDictionaryStore.exportCurrentDictionaries(memoryDirectoryURL: options.memory)
+        }
+    }
+
+    /// The settings a front end sends: Core's (`Settings.apply`), and what the engine itself keeps
+    public func apply(_ settings: Settings) {
+        settings.apply()
+        if let henkanKeys = settings.henkanKeys {
+            self.henkanKeys = henkanKeys
         }
     }
 

@@ -10,14 +10,15 @@ import OguraEngine
 //   ogura-cli times <keys>                how long each key takes
 //   ogura-cli devices                     what the models run on
 //
-// Options: --cpu (no GPU), --gpu (the GPU untried), --zenz (the small model), --plain (no language model), --wait (each key waits for its conversion), --memory <dir> (the learning data; a new folder
+// Options: --cpu (the processor, the default), --gpu (the GPU as the server's --gpu takes it), --zenz (the small model), --plain (no language model), --wait (each key waits for its conversion), --memory <dir> (the learning data; a new folder
 // by default, so that nothing is learned)
 
 let symbols: [String: UInt32] = [
     "Enter": 0xFF0D, "Space": 0x20, "Tab": 0xFF09, "Escape": 0xFF1B, "BackSpace": 0xFF08, "Delete": 0xFFFF,
     "Left": 0xFF51, "Up": 0xFF52, "Right": 0xFF53, "Down": 0xFF54, "Home": 0xFF50, "End": 0xFF57,
     "F6": 0xFFC3, "F7": 0xFFC4, "F8": 0xFFC5, "F9": 0xFFC6, "F10": 0xFFC7,
-    "Henkan": 0xFF23, "Muhenkan": 0xFF22, "Eisu": 0xFF30, "Kana": 0xFF27, "Lang1": 0xFF31, "Lang2": 0xFF34
+    "Henkan": 0xFF23, "Muhenkan": 0xFF22, "Eisu": 0xFF30, "Kana": 0xFF27, "Lang1": 0xFF31, "Lang2": 0xFF34,
+    "Zenkaku_Hankaku": 0xFF2A, "Katakana": 0xFF26
 ]
 
 enum Stroke {
@@ -113,9 +114,12 @@ let gpu = flag("--gpu"), zenz = flag("--zenz"), plain = flag("--plain")
 if arguments.first == "--probe" {
     exit(Startup.probe() ? 0 : 1)
 }
-guard let devices = Startup.prepare(cpu ? .processor : gpu ? .graphics : .automatic) else {
+guard let devices = Startup.prepare(gpu && !cpu ? .automatic : .processor) else {
     print("the system did not let the network be given up")
     exit(1)
+}
+if let note = Startup.graphicsNote {
+    FileHandle.standardError.write(Data("ogura-cli: \(note)\n".utf8))
 }
 
 @MainActor func run() async {
@@ -131,6 +135,9 @@ guard let devices = Startup.prepare(cpu ? .processor : gpu ? .graphics : .automa
     switch arguments.first {
     case "devices":
         print(devices.isEmpty ? "none" : devices.joined(separator: "\n"))
+        if let note = Startup.graphicsNote {
+            print(note)
+        }
     case "type":
         for keys in arguments.dropFirst() {
             let typist = Typist(engine: engine)
