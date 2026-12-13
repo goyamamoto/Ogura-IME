@@ -6,7 +6,7 @@ import WinSDK
 /// A log of how the server starts, for finding out where the first start's time goes (Windows).
 ///
 /// Off unless the user's registry names a file: `HKCU\Software\Ogura`, value `StartLog` (a string, the file's path), as the
-/// Windows text service's `KeyLog`. Each line is one step of one server process:
+/// Windows text service's `KeyLog` (Windows/rust/ogura-tsf, key_log.rs). Each line is one step of one server process:
 /// the local time, the process, the milliseconds since the process was created, and the step. Several servers may write
 /// to the same file: each line is one append. Nothing typed is written. On Linux it writes nothing.
 public enum StartLog {

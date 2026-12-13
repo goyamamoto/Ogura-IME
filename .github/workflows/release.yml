@@ -8,10 +8,33 @@
 # The model weights are not in the repository. Tools/build_genmai_gguf.sh downloads the Mac's genmai GGUF from this
 # repository's release genmai-0.1.1-gguf, and the Linux models come from its release linux-models-2; both are checked
 # against their SHA-256.
+#
+# The Windows preview (Windows/): only when run by hand with the input windows. Its jobs are not needed by the release
+# of a tag, so the Mac and Linux packages never wait for them. windows-models makes the models folder as the Linux models
+# package has it; windows (arm64 on windows-11-arm, x64 on windows-2022) installs Swift 6.4.3 and the pinned libraries
+# (Windows/tools, each checked against its SHA-256), builds the server with Zenzai and the text service, runs their
+# tests, packages (Windows/installer/package.ps1, a zip per processor), uploads it as the artifact windows-preview-<arch>,
+# and then installs that package on the runner and checks it (the firewall rules, the uninstall). To add the zips to a
+# release that is already there (published or a draft), give its tag as attach_to: windows-attach uploads them to it
+# and adds the preview's section (.github/release-notes-windows.md) to its notes once. For the preview of a release
+# built from a tag without Windows/, run the workflow from a branch that has Windows/ (mac_linux off, attach_to the tag).
 name: Release package
 
 on:
   workflow_dispatch:
+    inputs:
+      mac_linux:
+        description: Build the Mac and Linux packages (as a tag push does)
+        type: boolean
+        default: true
+      windows:
+        description: Build the Windows preview (arm64 and x64)
+        type: boolean
+        default: false
+      attach_to:
+        description: Attach the Windows preview to this existing release (a tag such as v1.1.5); empty to attach nothing
+        type: string
+        default: ''
   push:
     tags: ['v*']
 
@@ -20,6 +43,7 @@ permissions:
 
 jobs:
   pkg:
+    if: github.event_name != 'workflow_dispatch' || inputs.mac_linux
     runs-on: macos-26
     timeout-minutes: 180
     steps:
@@ -73,6 +97,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: github.event_name != 'workflow_dispatch' || inputs.mac_linux
     strategy:
       fail-fast: false
       matrix:
@@ -213,3 +238,200 @@ jobs:
               echo "The release $GITHUB_REF_NAME is already published; push a new tag for a new build" >&2
               exit 1 ;;
           esac
+
+  # The Windows preview's models folder: the files of the Linux models package (Linux/tools/models/prepare_models.sh),
+  # with the supplementary dictionary built as the pkg job builds it and checked against the list committed with it
+  windows-models:
+    if: github.event_name == 'workflow_dispatch' && inputs.windows
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode 26
+        run: |
+          latest="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          if [ -n "$latest" ]; then sudo xcode-select -s "$latest"; fi
+          xcodebuild -version
+
+      - name: Build the supplementary dictionary
+        run: |
+          rev="$(sed -n 's|.*github.com/goyamamoto/AzooKeyKanaKanjiConverter[^"]*", revision: "\([0-9a-f]*\)".*|\1|p' Core/Package.swift | head -1)"
+          test -n "$rev"
+          git clone -q https://github.com/goyamamoto/AzooKeyKanaKanjiConverter "$RUNNER_TEMP/converter"
+          git -C "$RUNNER_TEMP/converter" checkout -q "$rev"
+          git -C "$RUNNER_TEMP/converter" submodule update -q --init --recursive
+          Tools/build_supplement_dictionary.sh "$RUNNER_TEMP/converter" "$RUNNER_TEMP/supplement"
+          Tools/check_supplement_dictionary.sh
+
+      - name: Fetch the models of the release linux-models-2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download linux-models-2 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/models-downloads"
+
+      - name: Put the models folder together
+        run: |
+          bash Linux/tools/models/prepare_models.sh "$RUNNER_TEMP/models-downloads" "$RUNNER_TEMP/models"
+          find "$RUNNER_TEMP/models" -type f | wc -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-models
+          path: ${{ runner.temp }}/models
+          if-no-files-found: error
+
+  # The Windows preview for one processor, built natively on a runner of that processor (Windows/docs/development.md)
+  windows:
+    needs: windows-models
+    name: windows-${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Visual Studio 2026, built with its MSVC v14.44 toolset (Windows/docs/development.md)
+          - arch: arm64
+            runner: windows-11-arm
+            triple: aarch64-pc-windows-msvc
+            server: Linux\server\.build-zenzai\out\Products\Release-windows-aarch64
+            toolset: '14.44'
+          # Visual Studio 2022, as the preview was first built with (windows-latest has Visual Studio 2026)
+          - arch: x64
+            runner: windows-2022
+            triple: x86_64-pc-windows-msvc
+            server: Linux\server\.build-x64\out\Products\Release-windows-x86_64
+            toolset: ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      # The files as they are in the repository (the tables the tests and ogura-cli read must not get CR LF)
+      - name: Keep the line ends of the checkout
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      # For the log: the C++ toolsets and redistributable folders of the runner's Visual Studio
+      - name: Visual Studio on the runner
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          & $vswhere -products * -prerelease -format text -property installationPath
+          & $vswhere -products * -prerelease -format text -property installationVersion
+          Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*", "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\*\Microsoft.VC*.CRT", "${env:ProgramFiles(x86)}\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\*\Microsoft.VC*.CRT" -Directory -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+
+      - name: Install Swift 6.4.3
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tools\install-swift.ps1 -Arch ${{ matrix.arch }} -Downloads "$env:RUNNER_TEMP\swift"
+
+      - name: Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target ${{ matrix.triple }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.100.1
+          rustc --version
+
+      - name: Fetch ONNX Runtime 1.23.2 and llama.cpp b4846
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tools\dependencies.ps1 -Arch ${{ matrix.arch }} -Folder "$env:RUNNER_TEMP\dependencies"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-models
+          path: ${{ runner.temp }}/models
+
+      - name: Build the server with Zenzai and run its tests
+        run: |
+          $toolset = @()
+          if ('${{ matrix.toolset }}') { $toolset = @('-Toolset', '${{ matrix.toolset }}') }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tools\build-server.ps1 -Arch ${{ matrix.arch }} `
+            -Dependencies "$env:RUNNER_TEMP\dependencies" -Resources "$env:RUNNER_TEMP\models" @toolset
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test and build the text service and the settings program
+        working-directory: Windows/rust
+        run: |
+          cargo test --locked --target ${{ matrix.triple }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --target ${{ matrix.triple }} -p ogura-tsf -p ogura-settings
+
+      - name: Type with the built server
+        run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tools\check-typing.ps1
+          -Server "${{ matrix.server }}" -Resources "$env:RUNNER_TEMP\models"
+
+      - name: Make the package
+        run: >-
+          powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tools\make-package.ps1 -Arch ${{ matrix.arch }}
+          -Server "${{ matrix.server }}" -Resources "$env:RUNNER_TEMP\models" -Dependencies "$env:RUNNER_TEMP\dependencies"
+          -Out "$env:RUNNER_TEMP\packages"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-preview-${{ matrix.arch }}
+          path: ${{ runner.temp }}/packages/*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+      # As a user installs it, on this runner (which is thrown away after the job): the package's install.ps1, the
+      # firewall rules, the uninstall from the installed folder, and nothing of Ogura's left. The firewall is turned on
+      # first in case the runner has it off: the rules do nothing then
+      - name: Install the package here and check it
+        run: |
+          Set-NetFirewallProfile -Profile Domain, Private, Public -Enabled True
+          $zip = Get-Item "$env:RUNNER_TEMP\packages\*.zip"
+          $root = "$env:RUNNER_TEMP\installed"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          tar.exe -xf $zip.FullName -C $root
+          $package = Join-Path $root $zip.BaseName
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$package\install.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tests\firewall.ps1 -Work "$env:RUNNER_TEMP\firewall"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\Ogura\uninstall.ps1"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tests\firewall.ps1 -Expect Uninstalled
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          powershell -NoProfile -ExecutionPolicy Bypass -File Windows\tests\installed.ps1
+
+  # Only when asked (attach_to): the zips added to a release that is there already, and the preview's section to its notes
+  windows-attach:
+    needs: windows
+    if: github.event_name == 'workflow_dispatch' && inputs.windows && inputs.attach_to != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-preview-*
+          merge-multiple: true
+          path: packages
+
+      - name: Attach the Windows preview to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.attach_to }}
+        # A rerun replaces the zips; the notes get the section once (it carries a marker), before the licence section
+        run: |
+          ls -l packages
+          gh release view "$TAG" --json tagName,isDraft --jq '"\(.tagName), draft: \(.isDraft)"'
+          gh release upload "$TAG" packages/*.zip --clobber
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/notes.md"
+          if grep -qF '<!-- windows-preview -->' "$RUNNER_TEMP/notes.md"; then
+            echo "The notes have the Windows section already"
+          else
+            python3 -I - "$RUNNER_TEMP/notes.md" .github/release-notes-windows.md <<'PY'
+          import sys
+          notes_path, section_path = sys.argv[1], sys.argv[2]
+          notes = open(notes_path, encoding="utf-8").read().rstrip("\n")
+          # The first paragraph said the preview was being prepared
+          notes = notes.replace("Windows 版はプレビューとして準備中で、用意ができたらこのリリースに加えます。",
+                                "Windows 版はプレビュー版です。")
+          section = open(section_path, encoding="utf-8").read().strip("\n")
+          marker = "\n## ライセンス"
+          at = notes.find(marker)
+          notes = notes + "\n\n" + section + "\n" if at < 0 else notes[:at] + "\n\n" + section + "\n" + notes[at:] + "\n"
+          open(notes_path, "w", encoding="utf-8").write(notes)
+          PY
+            gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

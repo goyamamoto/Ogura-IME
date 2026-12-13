@@ -250,12 +250,25 @@ struct ServerTests {
         var descriptor: PSECURITY_DESCRIPTOR?
         try #require(GetSecurityInfo(pipe, SE_KERNEL_OBJECT, SECURITY_INFORMATION(DACL_SECURITY_INFORMATION), nil, nil, nil, nil, &descriptor) == 0)
         defer { LocalFree(descriptor) }
-        var text: LPWSTR?
-        try #require(ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, DWORD(SDDL_REVISION_1), SECURITY_INFORMATION(DACL_SECURITY_INFORMATION), &text, nil))
-        defer { LocalFree(text) }
-        let rules = String(decodingCString: try #require(text), as: UTF16.self)
-        // Generic access as Windows keeps it for a file: FA
-        #expect(rules == "D:P(A;;FA;;;\(sid))(A;;FA;;;SY)")
+        // A descriptor's DACL as SDDL. Windows writes some SIDs as an alias (the built-in Administrator's as LA), so the
+        // rules expected are written by the same conversion as the pipe's
+        func rules(of descriptor: PSECURITY_DESCRIPTOR?) throws -> String {
+            var text: LPWSTR?
+            try #require(ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, DWORD(SDDL_REVISION_1), SECURITY_INFORMATION(DACL_SECURITY_INFORMATION), &text, nil))
+            defer { LocalFree(text) }
+            return String(decodingCString: try #require(text), as: UTF16.self)
+        }
+        // Protected, and two allow rules only: the user's and the system's, with generic access as Windows keeps it for
+        // a file (FA)
+        var expected: PSECURITY_DESCRIPTOR?
+        let made = "D:P(A;;FA;;;\(sid))(A;;FA;;;SY)".withCString(encodedAs: UTF16.self) {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW($0, DWORD(SDDL_REVISION_1), &expected, nil)
+        }
+        try #require(made)
+        defer { LocalFree(expected) }
+        let wanted = try rules(of: expected)
+        #expect(wanted.hasPrefix("D:P(A;;FA;;;") && wanted.hasSuffix(")(A;;FA;;;SY)"))
+        #expect(try rules(of: descriptor) == wanted)
         place.server.stop()
     }
     #endif

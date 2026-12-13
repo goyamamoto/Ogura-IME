@@ -1,0 +1,13 @@
+[package]
+name = "ogura-keys"
+version.workspace = true
+description = "Windows virtual-key codes as the key the Ogura conversion server takes (an X11 key symbol and modifiers)"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ogura-protocol.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

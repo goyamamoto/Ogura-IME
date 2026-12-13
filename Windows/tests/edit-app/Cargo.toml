@@ -1,0 +1,15 @@
+[package]
+name = "ogura-edit-app"
+version = "0.1.0"
+description = "A window with one plain edit control that makes Ogura its input method, for tests/type-in-edit.ps1"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+# Not in rust/'s workspace: built on its own for each machine (tests/type-in-edit.ps1 says how)
+[workspace]
+
+[dependencies]
+
+[profile.release]
+panic = "abort"

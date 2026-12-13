@@ -20,7 +20,7 @@ final class Listener {
         self.name = path
     }
 
-    /// The user's pipe, which the Windows text service opens: \\.\pipe\ogura-engine-<the
+    /// The user's pipe, which the Windows text service (Windows/rust/ogura-tsf, pipe.rs) opens: \\.\pipe\ogura-engine-<the
     /// user's SID>. OGURA_PIPE names another, as for the text service
     nonisolated static func defaultPath() -> String? {
         if let name = ProcessInfo.processInfo.environment["OGURA_PIPE"], !name.isEmpty {

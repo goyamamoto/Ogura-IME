@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["ogura-protocol", "ogura-keys", "ogura-candidates", "ogura-store", "ogura-tsf", "ogura-settings"]
+# The text service builds for Windows only: `cargo test` on another system leaves it out
+default-members = ["ogura-protocol", "ogura-keys", "ogura-candidates", "ogura-store"]
+
+[workspace.package]
+# The preview of Ogura 1.1.5 for Windows: the package, the uninstall entry and the settings program carry it
+version = "1.1.5-preview"
+edition = "2021"
+license = "GPL-3.0-only"
+rust-version = "1.80"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ogura-protocol = { path = "ogura-protocol" }
+ogura-keys = { path = "ogura-keys" }
+ogura-candidates = { path = "ogura-candidates" }
+ogura-store = { path = "ogura-store" }

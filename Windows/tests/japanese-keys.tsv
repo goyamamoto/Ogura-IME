@@ -1,0 +1,57 @@
+# The Japanese keyboard's keys in each state, for tests/japanese-keys.ps1. Tab-separated:
+# name, state, the steps that make the state, the key's steps (keys-in-notepad.ps1), then 'type ka' and Enter;
+# the same keys for ogura-cli, with a pause (0.4 s and the conversions under way) where Notepad waits; what the text
+# service sends the server for the key (symbol/modifiers, or none). The state "latin" is nothing typed after 英数
+# alt-hankaku-zenkaku: Alt+半角/全角 is VK_KANJI, sent as 半角/全角 without the Alt, so it toggles as 半角/全角 does
+# (Microsoft IME does the same, measured)
+# yen, ro: both keys send U+005C; with hiragana they type ￥ (U+FFE5), in Latin letters \ (U+005C), as Microsoft IME
+# does (measured). Shift: ｜ and ＿
+henkan	empty		scan 79	{Henkan}{Pause}ka	0xFF23/0x0
+henkan	composing	type kisya	scan 79	kisya{Pause}{Henkan}{Pause}ka	0xFF23/0x0
+henkan	converting	type kisya; vk 20	scan 79	kisya{Pause}{Space}{Pause}{Henkan}{Pause}ka	0xFF23/0x0
+muhenkan	empty		scan 7B	{Muhenkan}{Pause}ka	0xFF22/0x0
+muhenkan	composing	type kisya	scan 7B	kisya{Pause}{Muhenkan}{Pause}ka	0xFF22/0x0
+muhenkan	converting	type kisya; vk 20	scan 7B	kisya{Pause}{Space}{Pause}{Muhenkan}{Pause}ka	0xFF22/0x0
+muhenkan-twice	empty		scan 7B; scan 7B	{Muhenkan}{Pause}{Muhenkan}{Pause}ka	0xFF22/0x0
+muhenkan-twice	composing	type kisya	scan 7B; scan 7B	kisya{Pause}{Muhenkan}{Pause}{Muhenkan}{Pause}ka	0xFF22/0x0
+muhenkan-twice	converting	type kisya; vk 20	scan 7B; scan 7B	kisya{Pause}{Space}{Pause}{Muhenkan}{Pause}{Muhenkan}{Pause}ka	0xFF22/0x0
+hankaku-zenkaku	empty		scan 29	{Zenkaku_Hankaku}{Pause}ka	0xFF2A/0x0
+hankaku-zenkaku	composing	type kisya	scan 29	kisya{Pause}{Zenkaku_Hankaku}{Pause}ka	0xFF2A/0x0
+hankaku-zenkaku	converting	type kisya; vk 20	scan 29	kisya{Pause}{Space}{Pause}{Zenkaku_Hankaku}{Pause}ka	0xFF2A/0x0
+alt-hankaku-zenkaku	empty		scan 29 alt	{Zenkaku_Hankaku}{Pause}ka	0xFF2A/0x0
+alt-hankaku-zenkaku	composing	type kisya	scan 29 alt	kisya{Pause}{Zenkaku_Hankaku}{Pause}ka	0xFF2A/0x0
+alt-hankaku-zenkaku	converting	type kisya; vk 20	scan 29 alt	kisya{Pause}{Space}{Pause}{Zenkaku_Hankaku}{Pause}ka	0xFF2A/0x0
+katakana-hiragana	empty		scan 70	{Kana}{Pause}ka	0xFF27/0x0
+katakana-hiragana	composing	type kisya	scan 70	kisya{Pause}{Kana}{Pause}ka	0xFF27/0x0
+katakana-hiragana	converting	type kisya; vk 20	scan 70	kisya{Pause}{Space}{Pause}{Kana}{Pause}ka	0xFF27/0x0
+shift-katakana-hiragana	empty		scan 70 shift	{Shift+Katakana}{Pause}ka	0xFF26/0x1
+shift-katakana-hiragana	composing	type kisya	scan 70 shift	kisya{Pause}{Shift+Katakana}{Pause}ka	0xFF26/0x1
+shift-katakana-hiragana	converting	type kisya; vk 20	scan 70 shift	kisya{Pause}{Space}{Pause}{Shift+Katakana}{Pause}ka	0xFF26/0x1
+alt-katakana-hiragana	empty		scan 70 alt	ka	none
+alt-katakana-hiragana	composing	type kisya	scan 70 alt	kisya{Pause}ka	none
+alt-katakana-hiragana	converting	type kisya; vk 20	scan 70 alt	kisya{Pause}{Space}{Pause}ka	none
+eisu	empty		scan 3A	{Eisu}{Pause}ka	0xFF30/0x0
+eisu	composing	type kisya	scan 3A	kisya{Pause}{Eisu}{Pause}ka	0xFF30/0x0
+eisu	converting	type kisya; vk 20	scan 3A	kisya{Pause}{Space}{Pause}{Eisu}{Pause}ka	0xFF30/0x0
+eisu-twice	empty		scan 3A; scan 3A	{Eisu}{Pause}{Eisu}{Pause}ka	0xFF30/0x0
+eisu-twice	composing	type kisya	scan 3A; scan 3A	kisya{Pause}{Eisu}{Pause}{Eisu}{Pause}ka	0xFF30/0x0
+eisu-twice	converting	type kisya; vk 20	scan 3A; scan 3A	kisya{Pause}{Space}{Pause}{Eisu}{Pause}{Eisu}{Pause}ka	0xFF30/0x0
+shift-eisu-twice	empty		scan 3A shift; scan 3A shift	ka	none
+shift-eisu-twice	composing	type kisya	scan 3A shift; scan 3A shift	kisya{Pause}ka	none
+shift-eisu-twice	converting	type kisya; vk 20	scan 3A shift; scan 3A shift	kisya{Pause}{Space}{Pause}ka	none
+ime-on	empty		scan 72	{Lang1}{Pause}ka	0xFF31/0x0
+ime-on	composing	type kisya	scan 72	kisya{Pause}{Lang1}{Pause}ka	0xFF31/0x0
+ime-on	converting	type kisya; vk 20	scan 72	kisya{Pause}{Space}{Pause}{Lang1}{Pause}ka	0xFF31/0x0
+ime-off	empty		scan 71	{Lang2}{Pause}ka	0xFF34/0x0
+ime-off	composing	type kisya	scan 71	kisya{Pause}{Lang2}{Pause}ka	0xFF34/0x0
+ime-off	converting	type kisya; vk 20	scan 71	kisya{Pause}{Space}{Pause}{Lang2}{Pause}ka	0xFF34/0x0
+yen	empty		scan 7D	\{Pause}ka	0x5C/0x0
+yen	composing	type kisya	scan 7D	kisya{Pause}\{Pause}ka	0x5C/0x0
+yen	converting	type kisya; vk 20	scan 7D	kisya{Pause}{Space}{Pause}\{Pause}ka	0x5C/0x0
+yen	latin	scan 3A	scan 7D	{Eisu}{Pause}\{Pause}ka	0x5C/0x0
+shift-yen	empty		scan 7D shift	{Shift+|}{Pause}ka	0x7C/0x1
+ro	empty		scan 73	\{Pause}ka	0x5C/0x0
+ro	composing	type kisya	scan 73	kisya{Pause}\{Pause}ka	0x5C/0x0
+ro	converting	type kisya; vk 20	scan 73	kisya{Pause}{Space}{Pause}\{Pause}ka	0x5C/0x0
+ro	latin	scan 3A	scan 73	{Eisu}{Pause}\{Pause}ka	0x5C/0x0
+shift-ro	empty		scan 73 shift	{Shift+_}{Pause}ka	0x5F/0x1

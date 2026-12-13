@@ -9,7 +9,7 @@ import WinSDK
 /// OGURA_PIPE) has a lock of its own. The pipe's own check (FILE_FLAG_FIRST_PIPE_INSTANCE, NamedPipeTransport.swift)
 /// stays: it is what a server of another session of the same user meets, the lock being the session's.
 ///
-/// The Windows text service looks at the same lock: while it is held, it does
+/// The Windows text service (Windows/rust/ogura-tsf, server_start.rs) looks at the same lock: while it is held, it does
 /// not start another server but waits for this one's pipe.
 public enum ServerLock {
     public enum Outcome: Equatable, Sendable {

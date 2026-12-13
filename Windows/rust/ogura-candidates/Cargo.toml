@@ -1,0 +1,10 @@
+[package]
+name = "ogura-candidates"
+version.workspace = true
+description = "What Ogura's candidate window shows and where it goes: the page, the cells and the place on the screen"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+ogura-protocol.workspace = true

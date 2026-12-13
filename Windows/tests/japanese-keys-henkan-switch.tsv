@@ -1,0 +1,13 @@
+# 変換 and 無変換 with the setting 変換・無変換キー = switch the mode (henkanKeys switchMode in HKCU\Software\Ogura),
+# for tests/japanese-keys.ps1 -Table with the store set before Notepad starts. Columns as japanese-keys.tsv. The text
+# service still sends 変換 and 無変換 (0xFF23, 0xFF22); ogura-cli is given かな and 英数 (Lang1, Lang2), which the server
+# must treat them as: the expected text is what those keys commit
+henkan	empty		scan 79	{Lang1}{Pause}ka	0xFF23/0x0
+henkan	composing	type kisya	scan 79	kisya{Pause}{Lang1}{Pause}ka	0xFF23/0x0
+henkan	converting	type kisya; vk 20	scan 79	kisya{Pause}{Space}{Pause}{Lang1}{Pause}ka	0xFF23/0x0
+muhenkan	empty		scan 7B	{Lang2}{Pause}ka	0xFF22/0x0
+muhenkan	composing	type kisya	scan 7B	kisya{Pause}{Lang2}{Pause}ka	0xFF22/0x0
+muhenkan	converting	type kisya; vk 20	scan 7B	kisya{Pause}{Space}{Pause}{Lang2}{Pause}ka	0xFF22/0x0
+muhenkan-twice	empty		scan 7B; scan 7B	{Lang2}{Pause}{Lang2}{Pause}ka	0xFF22/0x0
+muhenkan-twice	composing	type kisya	scan 7B; scan 7B	kisya{Pause}{Lang2}{Pause}{Lang2}{Pause}ka	0xFF22/0x0
+muhenkan-twice	converting	type kisya; vk 20	scan 7B; scan 7B	kisya{Pause}{Space}{Pause}{Lang2}{Pause}{Lang2}{Pause}ka	0xFF22/0x0

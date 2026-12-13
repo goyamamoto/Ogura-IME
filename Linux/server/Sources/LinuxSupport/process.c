@@ -199,7 +199,8 @@ void ogura_silence_llama(void) {
 
 #ifdef _WIN32
 bool ogura_forbid_network(void) {
-    // Not yet: Windows has no filter of a process's own calls. An AppContainer or a firewall rule is to come
+    // Windows has no filter of a process's own calls: the install blocks every connection of the installed server with
+    // firewall rules instead (Windows/installer/install.ps1, "Ogura conversion server")
     return false;
 }
 

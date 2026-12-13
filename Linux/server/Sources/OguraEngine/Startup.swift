@@ -44,15 +44,16 @@ public enum Startup {
         _ = ogura_choose_threads(ProcessInfo.processInfo.environment["OGURA_THREADS"].flatMap(Int32.init) ?? Self.mostThreads)
         ogura_silence_llama()
         #if os(Windows)
-        // Not yet on Windows: the graphics processor is not tried, and the network is not given up (ogura_forbid_network).
-        // --gpu (OGURA_GPU=1) is ignored, with the note saying so: no GPU build of llama.cpp is shipped for Windows, and a
-        // server that ended at the setting would leave the apps without conversion
+        // Not yet on Windows: the graphics processor is not tried. Nor does the server give the network up itself
+        // (ogura_forbid_network): the install's firewall rules block every connection of the installed program instead
+        // (Windows/installer/install.ps1). --gpu (OGURA_GPU=1) is ignored, with the note saying so: no GPU build of
+        // llama.cpp is shipped for Windows, and a server that ended at the setting would leave the apps without conversion
         Self.say("on Windows the models run on the processor only: the graphics processor is not tried yet")
         if device == .automatic {
             Self.graphicsNote = "typing on the processor: \(Self.windowsGraphicsReason)"
         }
         if forbidNetwork, !ogura_forbid_network() {
-            Self.say("on Windows the network is not restricted yet")
+            Self.say("on Windows the server does not give the network up itself: the firewall rules of the install (Ogura conversion server) block its connections")
         }
         return Self.load(graphics: false)
         #else

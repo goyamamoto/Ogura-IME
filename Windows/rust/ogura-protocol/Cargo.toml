@@ -1,0 +1,11 @@
+[package]
+name = "ogura-protocol"
+version.workspace = true
+description = "The messages between Ogura's front ends and its conversion server, and their framing"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

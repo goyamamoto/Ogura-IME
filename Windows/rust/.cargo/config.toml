@@ -1,0 +1,8 @@
+# The text service is loaded into every app that types with it. COM loads it with its own folder first in the search for
+# the DLLs it needs, and the server's folder beside it holds a VCRUNTIME140.dll (the Swift runtime's): a dynamically
+# linked C runtime would bring that copy into the apps. Linked statically, the DLL needs none.
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

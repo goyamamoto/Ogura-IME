@@ -42,7 +42,7 @@ llama.cpp は azooKey 版の決まった版を使います。通常の llama.cpp
 | コマンド | 内容 |
 | --- | --- |
 | `tools/vm/test_server.sh` | サーバの単体試験（通信の禁止、ソケットの権限、設定、ユーザ辞書、キーの読み替え、入力メソッドが離れたあとに終わること） |
-| `tools/vm/test_ibus.sh` | IBus のデーモンを立て、アプリとして打つ。最後に、IBus の標準の候補窓（`ibus-ui-gtk3`）を試験用の Xvfb の上で動かし、縦書きの欄では列の左に、横書きの欄ではカーソルの下に出ることを確かめる |
+| `tools/vm/test_ibus.sh` | IBus のデーモンを立て、アプリとして打つ。最後に、IBus の標準の候補ウィンドウ（`ibus-ui-gtk3`）を試験用の Xvfb の上で動かし、縦書きの欄では列の左に、横書きの欄ではカーソルの下に出ることを確かめる |
 | `tools/vm/test_addon.sh` | fcitx5 の試験用の入力欄に打つ |
 | `tools/vm/desktop/run.sh <打つもの>...` | 画面のない GNOME を立て、GTK の入力欄に打って画面を写す |
 
@@ -76,7 +76,7 @@ Mac では、x86_64 のパッケージをコンテナ（Rosetta）で作り、�
 
 ## Windows
 
-変換サーバ（`server`）は Windows 11 の ARM64 でもビルドできます。コードは Linux と同じもので、Linux にしかない部分（Unix ソケット、seccomp、プロセッサの選び方、データの場所）にだけ Windows の版があります。入力メソッドの側は、まだ公開していません（Windows 版のプレビューと一緒に公開します）。
+変換サーバ（`server`）は Windows 11 の ARM64 でもビルドできます。コードは Linux と同じもので、Linux にしかない部分（Unix ソケット、seccomp、プロセッサの選び方、データの場所）にだけ Windows の版があります。入力メソッドの側（テキスト サービス `ogura_tsf.dll` と設定ウィンドウ）、インストーラ、x64 版の作り方、パッケージ、試験は `../Windows` にあります（[Windows/docs/development.md](../../Windows/docs/development.md)）。下の手順は、そこの `tools/build-server.ps1` がまとめて行います。
 
 用意するもの:
 
@@ -107,9 +107,10 @@ swift build -c release --scratch-path .build-zenzai
 
 アプリが伝える前後の文の改行（`\r\n`、`\r`）は、サーバが `\n` にしてから Core に渡します。
 
+ネットワーク: Windows には Linux の seccomp に当たる、プロセスが自分の呼び出しを絞る仕組みがないので、サーバは自分では通信を断ちません。代わりに、インストール（`../Windows/installer/install.ps1`）が Windows Defender ファイアウォールの規則「Ogura conversion server」を送信と受信に 1 つずつ作り、入れた `ogura-server.exe` の通信をすべて止めます（外すと消えます）。サーバは起動するときに、そのことを標準エラーに書きます。規則が効くのは入れたサーバだけで、ビルドしたフォルダから動かすサーバや `ogura-cli` には効きません。
+
 まだないもの:
 
-- **ネットワークの制限**: Linux の seccomp に当たるものがありません。サーバは起動するときに、制限していないことを標準エラーに書きます。公開する試用版の前に必要です（AppContainer で動かすか、ファイアウォールの規則）。
 - **ストア アプリと整合性レベルの低いアプリ**: パイプを開けません。パイプの DACL に ALL APPLICATION PACKAGES を、パイプに低い必須ラベルを加える必要があります。
 - **GPU**: 試しません。モデルはプロセッサで動きます。`--gpu`（`OGURA_GPU=1`）は受け付けますが、GPU を確かめも登録もせず、標準エラーに `typing on the processor: the GPU is not tried on Windows` の 1 行を書いて、プロセッサで変換します（`--probe` は何も読み込まずに失敗の行を書きます）。Windows 向けの GPU 版の llama.cpp は配っていないので、断ってサーバを終えるより、変換が止まらない方を選んでいます。
 - **速いコアへの限定**: スレッドの数は速い種類のコアから決めますが、Linux のようにプロセスを決めたプロセッサに限ることはしません。

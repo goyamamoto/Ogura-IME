@@ -1,0 +1,66 @@
+Ogura for Windows (preview): what the package holds, and its licences
+
+Ogura (the conversion server, the text service and the settings program): GNU General Public License v3.0 (LICENSE).
+  Copyright (c) Go Yamamoto
+  The parts from azooKey on macOS, which Ogura is based on: MIT License, Copyright (c) 2025 Miwa Keita
+    (licenses\LICENSE-azooKey-on-macOS.txt)
+
+In the conversion server (ogura-server.exe and its *.bundle folders), the same as in the Linux packages' server:
+  AzooKeyKanaKanjiConverter (Miwa Keita and others): MIT License (licenses\LICENSE-AzooKeyKanaKanjiConverter.txt).
+    A fork, github.com/goyamamoto/AzooKeyKanaKanjiConverter
+  Its dictionary (azooKey_dictionary_storage): Apache License 2.0 (licenses\LICENSE-apache-2.0.txt)
+  Its emoji dictionary (azooKey_emoji_dictionary_storage): from Mozc's emoji data (Copyright 2010-2018, Google Inc.,
+    BSD 3-Clause License, resources\Dictionary\supplement\LICENSE-mozc.txt), Unicode's emoji data and CLDR annotations
+    (Unicode, Inc., Unicode License V3, licenses\LICENSE-third-party-bundled.txt) and azooKey's own readings (MIT
+    License)
+  Its character n-gram tokenizer (ku-nlp/gpt2-small-japanese-char): CC BY-SA 4.0 (licenses\LICENSE-cc-by-sa-4.0.txt)
+  swift-tokenizers (ensan-hcl; a fork of Hugging Face's swift-transformers): Apache License 2.0
+    (licenses\LICENSE-swift-tokenizers.txt)
+  Jinja (John Mai): MIT License (licenses\LICENSE-Jinja.txt)
+  SwiftyMarisa (Vladimir Solomenchuk): BSD License (licenses\LICENSE-SwiftyMarisa.txt), with marisa-trie (Susumu
+    Yata): BSD 2-Clause License (licenses\LICENSE-third-party-bundled.txt)
+  swift-collections, swift-algorithms, swift-numerics (Apple): Apache License 2.0 with Runtime Library Exception
+    (licenses\LICENSE-swift-collections.txt, LICENSE-swift-algorithms.txt, LICENSE-swift-numerics.txt)
+
+Next to the server, as their makers built them:
+  ONNX Runtime 1.23.2 (onnxruntime.dll; Microsoft's release archive onnxruntime-win-<processor>-1.23.2.zip): MIT
+    License, Copyright (c) Microsoft Corporation (licenses\LICENSE-onnxruntime.txt). The notices of the third-party
+    software in it, from the same archive: licenses\ThirdPartyNotices-onnxruntime.txt
+  llama.cpp (llama.dll, ggml*.dll; The ggml authors): azooKey's release b4846 (github.com/azooKey/llama.cpp), its
+    archives llama-b4846-bin-win-llvm-arm64.zip and llama-b4846-bin-win-avx2-x64.zip: MIT License
+    (licenses\LICENSE-llama.cpp.txt, the archive's llama.cpp.txt), with llamafile's matrix products (Mozilla
+    Foundation): MIT License (licenses\LICENSE-third-party-bundled.txt)
+  The Swift runtime and Foundation (swift*.dll, Foundation*.dll, dispatch.dll, BlocksRuntime.dll; Apple and the Swift
+    project authors), from Swift 6.4.3 for Windows: Apache License 2.0 with Runtime Library Exception
+    (licenses\LICENSE-swift.txt)
+  ICU in Foundation (_FoundationICU.dll, from swift-foundation-icu: ICU 76.1 with Apple's changes; Unicode, Inc. and
+    others): Unicode License V3, with the licences of the data and code ICU takes from others
+    (licenses\LICENSE-ICU.txt, ICU 76.1's LICENSE)
+  The Microsoft Visual C++ runtime (msvcp140.dll, msvcp140_1.dll, vcruntime140.dll; on x64 also vcruntime140_1.dll
+    and vcomp140.dll, the OpenMP runtime that llama.cpp's x64 build loads): Copyright (c) Microsoft Corporation.
+    Redistributable files of Microsoft Visual Studio, passed on unchanged under its licence terms for them (the
+    "Distributable Code" of its redist.txt), not under an open-source licence. All are from Visual Studio's
+    redistributable folder (VC\Redist\MSVC\<version>\<processor>: Microsoft.VC*.CRT, and Microsoft.VC*.OpenMP for
+    vcomp140.dll)
+
+In the text service (ogura_tsf.dll) and the settings program (ogura-settings.exe):
+  Parts of the text service adapted from azooKey-Windows (fkunn1326): MIT License (THIRD_PARTY_NOTICES.md names the
+    files and holds the licence)
+  The Rust standard library (The Rust Project Contributors): MIT License or Apache License 2.0
+  Crates from crates.io (the versions of Windows\rust\Cargo.lock in the source):
+    windows, windows-collections, windows-core, windows-future, windows-link, windows-numerics, windows-result,
+      windows-strings, windows-threading (Microsoft): MIT License or Apache License 2.0
+    serde, serde_core (Erick Tryzelaar, David Tolnay), serde_json, itoa (David Tolnay): MIT License or Apache License
+      2.0
+    zmij (David Tolnay): MIT License
+    memchr (Andrew Gallant): MIT License or the Unlicense
+  The texts, with the MIT License as the one used where there is a choice: licenses\LICENSE-rust.txt. The crates that
+  only make code while the programs are built (serde_derive, windows-implement, windows-interface, syn, quote,
+  proc-macro2, unicode-ident) are not in them.
+
+The models (resources\): copyright-models. It was written for the Linux models package, whose files resources\ holds
+as they are there.
+
+The texts of the licences are LICENSE (the GNU General Public License v3.0), THIRD_PARTY_NOTICES.md, the files in
+licenses\, and the files beside the models (resources\ReadingJudge, resources\Dictionary\supplement). The source of
+Ogura is at https://github.com/goyamamoto/Ogura-IME.
