@@ -15,10 +15,25 @@ public protocol ReadingJudge: AnyObject {
     /// leaves as the word (see `ScriptSegmentation.ShorterWord.capitalAlone`). A capital on its own that `scores`
     /// chooses stays, and so does every other comparison. Nil when the judge has no such head or cannot score them
     func capitalScores(of readings: [String]) -> [Float]?
+    /// Whether `wholeScores` can be asked now: the judge has the model for it, loaded
+    var judgesWholeReadings: Bool { get }
+    /// A score for each of `readings` by the judge's model taught for choosing among whole readings of the same keys (see
+    /// `SegmentsManager.readingClearlyBetter`), in natural log: a higher score, a likelier reading. A model apart from the
+    /// one that gives `scores`, which stays as it is: the margins of the checks were set with `scores`. Nil when the judge
+    /// has no such model or cannot score them
+    func wholeScores(of readings: [String]) -> [Float]?
 }
 
 public extension ReadingJudge {
     func capitalScores(of readings: [String]) -> [Float]? {
+        nil
+    }
+
+    var judgesWholeReadings: Bool {
+        false
+    }
+
+    func wholeScores(of readings: [String]) -> [Float]? {
         nil
     }
 }

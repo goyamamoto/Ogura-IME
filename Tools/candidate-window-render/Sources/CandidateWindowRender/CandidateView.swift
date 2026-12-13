@@ -1,0 +1,1 @@
+../../../../Ogura/InputController/CandidateWindow/CandidateView.swift

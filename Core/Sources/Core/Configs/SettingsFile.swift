@@ -1,4 +1,4 @@
-#if os(Linux)
+#if os(Linux) || os(Windows)
 import Foundation
 
 /// The settings as one JSON object in a file the user can read and edit, keyed as `UserDefaults` is on the Mac. A value
@@ -71,9 +71,15 @@ public final class SettingsFile: @unchecked Sendable {
             return
         }
         let directory = self.url.deletingLastPathComponent()
+        #if os(Windows)
+        // No mode bits on Windows: the file has the access of its folder in the user's profile
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try? data.write(to: self.url, options: .atomic)
+        #else
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? data.write(to: self.url, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: self.url.path)
+        #endif
     }
 }
 

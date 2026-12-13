@@ -76,3 +76,34 @@ private func makeTemporaryCharIDFileURL(characters: String) throws -> URL {
     try characters.write(to: fileURL, atomically: true, encoding: .utf8)
     return fileURL
 }
+
+// The bundles in a folder, without what is inside them: a bundle's files (the dictionary's are thousands) and a bundle
+// nested in a bundle are not listed; bundles in plain folders are, and hidden items are left out
+@Test func bundleURLsListBundlesWithoutTheirContents() throws {
+    let root = try makeTemporaryDirectoryURL()
+    let fileManager = FileManager.default
+    func file(_ path: String) throws {
+        let url = root.appendingPathComponent(path, isDirectory: false)
+        try fileManager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: url)
+    }
+    for index in 0 ..< 50 {
+        try file("a.bundle/Dictionary/louds/file\(index).csv")
+    }
+    try file("a.bundle/Dictionary/louds/charID.chid")
+    try file("a.bundle/inner.bundle/Dictionary/louds/charID.chid")
+    try file("sub/b.bundle/data.txt")
+    try file("plain/notes.txt")
+    try file(".hidden.bundle/data.txt")
+    try file(".hiddenfile")
+
+    // Each as its path under the root (the temporary folder may be reached through a link: /var is /private/var)
+    let found = CompiledUserDictionaryStore.bundleURLs(in: root).map { url in
+        let components = url.pathComponents
+        let start = (components.lastIndex(of: root.lastPathComponent) ?? -1) + 1
+        return components[start...].joined(separator: "/")
+    }
+    #expect(found.count == 2)
+    #expect(Set(found) == ["a.bundle", "sub/b.bundle"])
+    #expect(CompiledUserDictionaryStore.bundleURLs(in: root.appendingPathComponent("missing", isDirectory: true)).isEmpty)
+}

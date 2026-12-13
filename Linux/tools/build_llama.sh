@@ -16,6 +16,11 @@ if [[ ! -d llama.cpp ]]; then
   git -c safe.directory='*' clone -q --branch b4846 --depth 1 "$source" llama.cpp 2>/dev/null || cp -R "$source" llama.cpp
 fi
 [[ $(git -c safe.directory='*' -C llama.cpp rev-parse HEAD) == "$commit" ]]
+# Vulkan in single precision only (genmai's values pass half precision's range): applied once, kept in later builds
+patch=$(cd "$(dirname "$script")/../.." && pwd)/Tools/patches/llama-cpp-vulkan-fp32.patch
+if ! git -c safe.directory='*' -C llama.cpp apply --reverse --check "$patch" 2>/dev/null; then
+  git -c safe.directory='*' -C llama.cpp apply "$patch"
+fi
 case $(uname -m) in
   # A library per kind of processor, from AVX on, the fitting one chosen when it runs. A processor without AVX (some Celeron
   # and Pentium) has none: conversion then does without the language models
@@ -30,4 +35,6 @@ cmake --build build-llama --target llama llama-bench ggml-vulkan $(ls build-llam
 mkdir -p llama/lib llama/backends
 cp -P build-llama/bin/libllama.so build-llama/bin/libggml.so build-llama/bin/libggml-base.so llama/lib/
 cp -P build-llama/bin/libggml-cpu*.so build-llama/bin/libggml-vulkan.so llama/backends/
+# The patch is in (its mark is in the library)
+grep -q ogura-vulkan-fp32 llama/backends/libggml-vulkan.so
 ls -la llama/lib llama/backends

@@ -6,7 +6,7 @@
 # - Push a tag v<version>: they are also attached to a DRAFT release of that tag, to be reviewed and published by hand.
 #
 # The model weights are not in the repository. Tools/build_genmai_gguf.sh downloads the Mac's genmai GGUF from this
-# repository's release genmai-0.1.1-gguf, and the Linux models come from its release linux-models-1; both are checked
+# repository's release genmai-0.1.1-gguf, and the Linux models come from its release linux-models-2; both are checked
 # against their SHA-256.
 name: Release package
 
@@ -127,10 +127,10 @@ jobs:
           name: supplement-dictionary
           path: Ogura/Resources/Dictionary/supplement
 
-      - name: Fetch the models of the release linux-models-1
+      - name: Fetch the models of the release linux-models-2
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download linux-models-1 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/models-downloads"
+        run: gh release download linux-models-2 --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/models-downloads"
 
       - name: Build the models package
         run: |

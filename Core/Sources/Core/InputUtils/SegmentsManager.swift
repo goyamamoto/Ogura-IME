@@ -202,6 +202,8 @@ public final class SegmentsManager {
         /// The Japanese names of Latin words looked up (see `japaneseName`), by word: the same word is asked about at each
         /// key typed after it
         var japaneseNames: [String: String?] = [:]
+        /// The scores the choice among whole readings got while the input is composed (see `ChoiceScores`)
+        let choiceScores = ChoiceScores()
     }
     private let sessionState: SessionState
     /// Whether the sessions are this object's, to remove with it: the twin's are its main object's
@@ -353,8 +355,11 @@ public final class SegmentsManager {
     /// input then (see `lettersShownBefore`): the checks keep them as letters while typing goes on (see
     /// `keepingNaturalJapanese`)
     private var lettersShown: (keys: [Character], words: [LatinInputGuess.Span])?
-    /// The best conversion of the whole of the input being converted, kept while the end of the clause moves inside it:
-    /// the input after the clause is shown from it (see `restText`)
+    /// The Latin words of the reading last chosen among whole readings (see `readingClearlyBetter`), as written; empty
+    /// when the choice was not made
+    private var wordsChosen: [String] = []
+    /// The best conversion of the whole of the input being converted, with no word running across the end of the clause
+    /// where Shift+← / → moved it: the input after the clause is shown from it (see `restText`)
     private var wholeConversion: Candidate?
     /// Texts of the candidates offered besides the clause's own, the other reading of an uncertain word (see
     /// `offering`): they stay in the clause's list whatever they cover
@@ -606,7 +611,6 @@ public final class SegmentsManager {
                     profile: Config.ZenzaiProfile().value,
                     leftSideContext: leftSideContext,
                     rightSideContext: rightSideContext,
-                    enableAlignmentSeparator: true,
                     )
             ),
             cancellation: thorough ? self.thoroughCancellation : nil
@@ -697,7 +701,9 @@ public final class SegmentsManager {
         requireJapanesePrediction: ConvertRequestOptions.PredictionMode,
         requireEnglishPrediction: ConvertRequestOptions.PredictionMode,
         zenzai: Bool = true,
-        thorough: Bool = false
+        thorough: Bool = false,
+        endsClauseAtCursor: Bool = false,
+        precedingWords: [DicdataElement] = []
     ) -> ConvertRequestOptions {
         .init(
             requireJapanesePrediction: requireJapanesePrediction,
@@ -719,6 +725,8 @@ public final class SegmentsManager {
             experimentalZenzaiPredictiveInput: true,
             typoCorrectionMode: .automatic,
             supplementaryDictionaryURL: self.supplementaryDictionaryURL,
+            endsClauseAtCursor: endsClauseAtCursor,
+            precedingWords: precedingWords,
             metadata: self.metadata
         )
     }
@@ -764,6 +772,10 @@ public final class SegmentsManager {
         self.withConverter { $0.stopComposition() }
         self.withConverter(.plain) { $0.stopComposition() }
         self.sessionState.entries = [:]
+        self.sessionState.choiceScores.removeAll()
+        // The identification layer's lattices of this input (see `TaggerScriptIdentifier.forgetLattices`)
+        (self.scriptIdentifierOverride as? TaggerScriptIdentifier)?.forgetLattices()
+        self.readLearnedScriptIdentifier??.forgetLattices()
     }
 
     /// Starts the conversion in the session over when the temporary dictionary entries differ from those it last
@@ -924,6 +936,20 @@ public final class SegmentsManager {
         return input.isASCII && input.isUppercase
     }
 
+    /// Converts the input again with the clause ending where it now ends, as Space converted it: in copies of the sessions
+    /// as typing left them, so that what is converted depends on the input and the clause end alone, and a clause given
+    /// its length back shows what it showed. The converter on its own goes on from its last search instead, in the session
+    /// itself (see `inSessionCopies`)
+    @MainActor private func updateClause(thorough: Bool) {
+        guard self.context.useZenzai else {
+            self.updateRawCandidate(requestRichCandidates: true)
+            return
+        }
+        self.inSessionCopies {
+            self.updateRawCandidate(requestRichCandidates: true, thorough: thorough)
+        }
+    }
+
     @MainActor
     public func editSegment(count: Int) {
         // A clause in letters stays in letters, and its end moves by keys (see `LettersClause`): pins, typed for ピンす,
@@ -975,7 +1001,7 @@ public final class SegmentsManager {
         self.didExperienceSegmentEdition = true
         self.shouldShowCandidateWindow = true
         self.selectionIndex = nil
-        self.updateRawCandidate()
+        self.updateClause(thorough: self.thoroughConversion == .shown)
         if var letters {
             let elements = self.clauseEnd ?? self.composingText.input.count
             let keys = self.composingText.input.prefix(elements).map(\.piece).inputString(preferIntention: false)
@@ -1095,6 +1121,17 @@ public final class SegmentsManager {
         }
         _ = text.moveCursorFromCursorPosition(count: surface - text.convertTargetCursorPosition)
         return text
+    }
+
+    /// The `elements` of `text` as an input of their own, with the cursor where the clause being converted ends (see
+    /// `clauseEnd`, an element of `text`) when it ends inside them, else at the end
+    private static func part(of text: ComposingText, elements: Range<Int>, clauseEnd: Int?) -> ComposingText {
+        var part = ComposingText()
+        part.insertAtCursorPosition(Array(text.input[elements]))
+        guard let clauseEnd, elements.lowerBound < clauseEnd, clauseEnd < elements.upperBound else {
+            return part
+        }
+        return Self.cutting(part, at: clauseEnd - elements.lowerBound)
     }
 
     /// The character of `text` that element `end` of its input ends before, or the end of the text when nil
@@ -1640,11 +1677,14 @@ public final class SegmentsManager {
         } else if !toWholeInput, let chosen = self.chosenCandidate {
             // The reading with Latin words kept as typed (see `latinWordsInput`), and the keys as typed
             let (base, rest) = self.remaining(after: chosen.candidate)
-            reading = String(base.convertTarget.prefix(base.convertTarget.count - rest.convertTarget.count))
+            // A clause that runs to the end of the input reads it as ended (ぱそこん for pasokon, pressed again)
+            reading = rest.isEmpty
+                ? Self.ended(base, inputStyle: self.lastInputStyle)
+                : String(base.convertTarget.prefix(base.convertTarget.count - rest.convertTarget.count))
             keys = self.composingText.input.prefix(base.input.count - rest.input.count).map(\.piece).inputString(preferIntention: false)
             composingCount = chosen.candidate.composingCount
         } else {
-            reading = self.composingText.convertTarget
+            reading = self.endedConvertTarget
             keys = self.composingText.input.map(\.piece).inputString(preferIntention: false)
             composingCount = .inputCount(self.composingText.input.count)
         }
@@ -1747,7 +1787,7 @@ public final class SegmentsManager {
         self.didExperienceSegmentEdition = false
         self.selectionIndex = nil
         // The clauses moved past are context for the rest, as committed text would be (see `conversionContexts`)
-        self.updateRawCandidate(requestRichCandidates: true)
+        self.updateClause(thorough: self.thoroughConversion == .shown)
         if let shownRest {
             self.keepFirst(shownRest, readingAs: rest)
         }
@@ -1928,8 +1968,11 @@ public final class SegmentsManager {
               self.composingText.input.last?.piece != .compositionSeparator || self.composingText.input.count > 1,
               let input = TypedInput(self.composingText, clauseEnd: self.clauseEnd) else {
             self.lettersShown = nil
+            self.wordsChosen = []
             return nil
         }
+        // Empty unless the choice among whole readings is made below (see `thoroughConversionWritesLetters`)
+        self.wordsChosen = []
         var segmentation = self.scriptIdentifier.segment(input)
         // The words the checks kept as letters at the last conversion while typing stay letters more readily (see
         // `keepingNaturalJapanese`); the thorough conversion once typing stops reads the input afresh, and typing goes
@@ -1937,7 +1980,16 @@ public final class SegmentsManager {
         let shownBefore = thorough ? [] : self.lettersShownBefore(input)
         var lettersChecked: [LatinInputGuess.Span] = []
         defer { self.lettersShown = (input.keys, lettersChecked) }
-        guard !segmentation.isEmpty || self.hasHalfWidthMarks(in: input) else {
+        // The reading is chosen among whole readings (see `readingClearlyBetter`) with Zenzai, a judge that has the model
+        // for it, and the learned identification layer. Without them, the reading is what the checks leave
+        let wholeReadings: (tagger: TaggerScriptIdentifier, judge: any ReadingJudge)? = {
+            guard self.context.useZenzai, let judge = self.context.readingJudge, judge.judgesWholeReadings,
+                  let tagger = self.scriptIdentifier as? TaggerScriptIdentifier else {
+                return nil
+            }
+            return (tagger, judge)
+        }()
+        guard !segmentation.isEmpty || self.hasHalfWidthMarks(in: input) || wholeReadings != nil else {
             return nil
         }
         if self.context.useZenzai, !segmentation.uncertainWords.isEmpty {
@@ -1970,6 +2022,15 @@ public final class SegmentsManager {
             segmentation.uncertainWords = []
         }
         segmentation.possibleWords = []
+        if let wholeReadings {
+            let standing = segmentation.latinWords
+            if let better = self.readingClearlyBetter(than: standing, input: input, leftSideContext: contexts.appLeft ?? "", thorough: thorough, tagger: wholeReadings.tagger, judge: wholeReadings.judge) {
+                // What stood is the other reading to offer
+                (segmentation.latinWords, otherWords, leftAsKana) = (better, standing, [])
+                segmentation.romajiCapitals = input.keys.indices.filter { input.keys[$0].isASCII && input.keys[$0].isUppercase }
+            }
+            self.wordsChosen = segmentation.latinWords.map(\.word)
+        }
         var conversion = self.conversion(of: input, segmentation: segmentation)
         if otherReading, !leftAsKana.isEmpty || otherWords != segmentation.latinWords {
             var other = segmentation
@@ -1983,6 +2044,420 @@ public final class SegmentsManager {
             return nil
         }
         return conversion
+    }
+
+    /// What the judge reads at the end of a text still being typed (see `readingClearlyBetter`)
+    private static let goesOn = "…"
+
+    /// How much each score of a whole reading counts in the choice among whole readings (see `readingClearlyBetter`).
+    /// The weights are a log-linear fit on typed sentences: of the readings of the same keys, the one meant has to come
+    /// out first, once typing has stopped (`finished`) and while it goes on (`typing`); `writtenOut`, with the score of
+    /// the text written out, for the few best once typing has stopped
+    private struct WholeReadingWeights {
+        var layer, zenzai, judge: Double
+        /// Each capital read as kana
+        var capitalAsKana: Double
+        /// The capital head's score of a reading with a capital on its own, and of one without
+        var headAlone, headName: Double
+        /// Each word in lower case: Zenzai's score of a reading falls with each letter, letters being rare in readings.
+        /// And each of them the lexicon does not know
+        var lowerWord, unknownLower: Double
+        /// Each spelling read as kana that nobody types Japanese with (ca for か; see `StandardRomaji.unusualSpellings`): the
+        /// keys say letters were meant (cafe, code)
+        var unusualSpelling: Double
+        /// How likely the reading is once written (see `KanaKanjiConverter.zenzaiWritten`)
+        var written = 0.0
+        /// Each word typed with a capital that is not a known word (see `KnownCapitalWords`). A cost of the unknown word,
+        /// not a gain of the known one: it weighs where the letters end (Win側 against Wingawa) and has no say on whether
+        /// a capital is read as letters or as kana (Watashi, a proper noun in the dictionary, and 私 stand as they did).
+        /// Set by measurement on typed sentences, not fitted with the others; 0 while typing: a word still being typed
+        /// is not yet a known word
+        var unknownCapitalWord = 0.0
+        /// Each word typed with a capital at which the reading ends the letters where another reading compared goes on with
+        /// a longer unknown word (Go + がわ against Gogawa; see `KnownCapitalWords.commonWordEnds`): it settles a live
+        /// contest between ending at the common word and going on into an unknown word; a reading the layer finds far
+        /// less likely is not compared and is no contest (Kimhae against Kimhaeni). The kana judge rates every cut
+        /// of a romaji-like capital word low, and the cost of the unknown word alone does not outweigh it. A gain of the
+        /// reading that ends at the common word, not a larger cost of the unknown word: a cost helps every other reading
+        /// too, also those that have nothing to do with the word (an unknown name against one letter and kana: Okouku
+        /// against O + こうく, Ikea against I + けあ). Function words are not common words here (see
+        /// `ScriptLexicon.isCommon`): with them, Node版 became No + で版. Set by measurement on typed sentences, not
+        /// fitted with the others: 4 to 5 holds; at 6 a common two-letter word starts cutting longer words. 0 while
+        /// typing, as `unknownCapitalWord`
+        var commonWordEnd = 0.0
+
+        static let typing = Self(layer: 0.22264, zenzai: 0.41745, judge: 0.17472, capitalAsKana: -7.91956, headAlone: 0.06423, headName: 0.04523, lowerWord: 1.8114, unknownLower: -1.37901, unusualSpelling: -3.50683)
+        static let finished = Self(layer: 0.15442, zenzai: 0.3224, judge: 0.1861, capitalAsKana: -7.35059, headAlone: 0.10757, headName: 0.03991, lowerWord: 1.07722, unknownLower: -2.21021, unusualSpelling: -6.03884, unknownCapitalWord: -2.0, commonWordEnd: 5.0)
+        static let writtenOut = Self(layer: 0.14183, zenzai: 0.35538, judge: 0.2078, capitalAsKana: -9.18729, headAlone: 0.09815, headName: 0.01843, lowerWord: 1.80552, unknownLower: -2.92626, unusualSpelling: -6.03884, written: 0.10237, unknownCapitalWord: -2.0, commonWordEnd: 5.0)
+        /// How many of the identification layer's likeliest readings of the keys are proposed
+        static let proposals = 48
+        /// Readings the layer finds less likely than its likeliest by more than this, in natural log, are not scored
+        static let layerGap = 10.0
+        /// Readings the layer finds less likely than the one that stands by more than this, in natural log, are not compared
+        /// with it: while typing, each costs a run of two models at every key, and one that far behind hardly ever wins
+        static let typingGap = 3.0, finishedGap = 6.0
+        /// How far, in natural log, another reading has to beat the one that stands to take its place: in doubt nothing changes
+        static let keepMargin = 2.0
+        /// The readings written out once typing has stopped: at most this many, within this of the best
+        static let writtenReadings = 3, writtenGap = 6.0
+    }
+
+    /// The known words typed with a capital: once typing has stopped, the choice among whole readings counts the words
+    /// typed with a capital that are not known (see `WholeReadingWeights.unknownCapitalWord`): letters before kana are
+    /// more likely meant to end where they make a word (Win側: Win is a word, Wingawa is not). Known words
+    /// are a single letter, a word of capitals only, the entries of the word list and of the capital place names, and
+    /// Japanese proper nouns in romaji (see `SegmentsManager.readsAsJapaneseProperNoun`); a word with inner capitals is
+    /// known when each of its parts is (eMMC, MacWrite).
+    ///
+    /// The convention behind the proper nouns: a Japanese proper noun may be written in romaji with a capital (Kanagawa県,
+    /// Ogawaさん), so such a word is known too and stays in letters. Other Japanese words typed with a capital are not
+    /// taken as words here, and only the standard spellings of romaji are read as Japanese (co, jyu are not). Romaji is
+    /// not written one way (shi and si, tsu and tu, ji and zi), so the letters are read as romaji each time and the
+    /// dictionary is asked, rather than looked up in a list of names.
+    ///
+    /// The common word the letters end at (see `commonWordEnds`, `WholeReadingWeights.commonWordEnd`): the cost of an
+    /// unknown word is not enough where the kana judge rates every cut of a romaji-like capital word low (Gogawaの問題
+    /// against Go側の問題). A reading also gains for each word typed with a capital, two keys or more, that is an entry of
+    /// the word list or of the capital place names and a common English word, when another reading among those compared
+    /// (not only proposed: a far proposal is no contest, Kimhae against Kimhaeni) has an unknown word typed with a capital
+    /// from the same key that goes on past it, and this reading reads those keys as kana (no word of its own starts
+    /// there). Only common words: the word list has many strings that are no words (mel, ike, gog); and no function
+    /// words (no, me, be, is), which are not followed by Japanese as a noun is. A word known only as a Japanese proper noun, as capitals only, or by its parts does not count
+    enum KnownCapitalWords {
+        /// Splits a word at its inner capitals: runs of capitals (a run before a lower-case letter gives that letter its
+        /// last capital), and lower-case runs with the capital before them (eMMC is e MMC, MacWrite is Mac Write,
+        /// KENishikawa is KEN Ishikawa)
+        private static let innerCapitals = try! NSRegularExpression(pattern: "[A-Z]+(?![a-z])|[A-Z]?[a-z]+")
+
+        /// The standard spellings of the romaji catalog (see `RomajiSpellings`), each with every kana it reads as, and
+        /// the length of the longest. Only the standard ones: a word spelled otherwise (co, jyu) is not read as Japanese
+        private static let standardSpellings: (kana: [String: [String]], longest: Int) = {
+            var kana: [String: [String]] = [:]
+            for spelling in RomajiSpellings.all where spelling.kind == .standard && !spelling.spelling.isEmpty
+                && spelling.spelling.allSatisfy({ ("a" ... "z").contains($0) || $0 == "'" || $0 == "-" }) {
+                if kana[spelling.spelling]?.contains(spelling.kana) != true {
+                    kana[spelling.spelling, default: []].append(spelling.kana)
+                }
+            }
+            // Hepburn writes づ and ぢ as zu and ji (Iizuka 飯塚, Uozu 魚津); the catalog, made for what the input table reads,
+            // has them only as du and di
+            for (spelling, more) in [("zu", "づ"), ("ji", "ぢ")] where kana[spelling]?.contains(more) != true {
+                kana[spelling, default: []].append(more)
+            }
+            return (kana, kana.keys.map(\.count).max() ?? 0)
+        }()
+
+        /// Readings kept at a position of `kanaReadings(of:)`, at most: the smallest by their Unicode scalars
+        private static let readingsKept = 64
+
+        /// Every kana string the letters of `word` (in any case) read as from start to end in standard romaji: by the
+        /// standard spellings, a doubled consonant other than n as っ before the second letter, and any n as ん (the
+        /// table's own nn as ん too). Empty when they cannot be read whole. At most `readingsKept` readings are kept at a
+        /// position, the smallest by their Unicode scalars
+        static func kanaReadings(of word: String) -> [String] {
+            let letters = Array(word.lowercased())
+            let (table, longest) = Self.standardSpellings
+            func kept(_ readings: Set<String>) -> [String] {
+                let sorted = readings.sorted { $0.unicodeScalars.lexicographicallyPrecedes($1.unicodeScalars) { $0.value < $1.value } }
+                return Array(sorted.prefix(Self.readingsKept))
+            }
+            guard !letters.isEmpty, longest > 0 else {
+                return []
+            }
+            var readings = [Set<String>](repeating: [], count: letters.count + 1)
+            readings[0] = [""]
+            for index in letters.indices where !readings[index].isEmpty {
+                let here = kept(readings[index])
+                for length in 1 ... min(longest, letters.count - index) {
+                    for kana in table[String(letters[index ..< index + length])] ?? [] {
+                        readings[index + length].formUnion(here.lazy.map { $0 + kana })
+                    }
+                }
+                let letter = letters[index]
+                guard letter.isASCII, letter.isLetter, !"aiueo".contains(letter) else {
+                    continue
+                }
+                if letter != "n", index + 1 < letters.count, letters[index + 1] == letter {
+                    readings[index + 1].formUnion(here.lazy.map { $0 + "っ" })
+                }
+                if letter == "n" {
+                    readings[index + 1].formUnion(here.lazy.map { $0 + "ん" })
+                }
+            }
+            return kept(readings[letters.count])
+        }
+
+        /// Whether `part` of a word is known by itself: one letter, all capitals, an entry (in lower case) of the word
+        /// list or the capital place names, or a Japanese proper noun in romaji (`readsAsProperNoun`)
+        private static func knownPart(_ part: String, lexicon: ScriptLexicon?, readsAsProperNoun: (String) -> Bool) -> Bool {
+            part.count == 1 || part.allSatisfy(\.isUppercase) || lexicon?.hasEntry(part.lowercased()) == true || readsAsProperNoun(part)
+        }
+
+        /// Whether a word typed with a capital is known: known by itself (see `knownPart`), or split at its inner
+        /// capitals into two or more parts each known by itself
+        static func isKnown(_ word: String, lexicon: ScriptLexicon?, readsAsProperNoun: (String) -> Bool) -> Bool {
+            if Self.knownPart(word, lexicon: lexicon, readsAsProperNoun: readsAsProperNoun) {
+                return true
+            }
+            let whole = word as NSString
+            let parts = Self.innerCapitals.matches(in: word, range: NSRange(location: 0, length: whole.length)).map { whole.substring(with: $0.range) }
+            return parts.count > 1 && parts.allSatisfy { Self.knownPart($0, lexicon: lexicon, readsAsProperNoun: readsAsProperNoun) }
+        }
+
+        /// The words of `words` that are counted: their keys ASCII letters with at least one capital
+        static func consideredWords(of words: [LatinInputGuess.Span], keys: [Character]) -> [String] {
+            Self.consideredSpans(of: words, keys: keys).map { String(keys[$0]) }
+        }
+
+        /// The keys of the words of `words` that are counted (see `consideredWords`)
+        static func consideredSpans(of words: [LatinInputGuess.Span], keys: [Character]) -> [Range<Int>] {
+            words.map(\.keys).filter { span in
+                !span.isEmpty && keys[span].allSatisfy({ $0.isASCII && $0.isLetter }) && keys[span].contains(where: \.isUppercase)
+            }
+        }
+
+        /// For each key at which a word typed with a capital that is not known (see `isKnown`) starts in one of
+        /// `readings` (each the Latin words of a reading of `keys`; the readings compared), the largest end of such a
+        /// word: what `commonWordEnds` compares a reading's words with
+        static func longestUnknownWords(of readings: [[LatinInputGuess.Span]], keys: [Character], lexicon: ScriptLexicon?, readsAsProperNoun: (String) -> Bool) -> [Int: Int] {
+            var longest: [Int: Int] = [:]
+            for words in readings {
+                for span in Self.consideredSpans(of: words, keys: keys) where !Self.isKnown(String(keys[span]), lexicon: lexicon, readsAsProperNoun: readsAsProperNoun) {
+                    longest[span.lowerBound] = max(longest[span.lowerBound] ?? 0, span.upperBound)
+                }
+            }
+            return longest
+        }
+
+        /// How many of the Latin words `words` of a reading of `keys` end the letters at a common word against a longer
+        /// unknown word (see `WholeReadingWeights.commonWordEnd`): typed with a capital, two keys or more, an entry of the
+        /// word list or the capital place names that is a common word, with an unknown word of another reading from the
+        /// same key that ends later (`longestUnknown`, see `longestUnknownWords`), and no word of this reading starting
+        /// in the keys between (this reading reads them as kana)
+        static func commonWordEnds(of words: [LatinInputGuess.Span], keys: [Character], longestUnknown: [Int: Int], lexicon: ScriptLexicon?) -> Int {
+            guard let lexicon else {
+                return 0
+            }
+            return Self.consideredSpans(of: words, keys: keys).count { span in
+                let word = String(keys[span]).lowercased()
+                guard span.count >= 2, let longer = longestUnknown[span.lowerBound], longer > span.upperBound,
+                      lexicon.hasEntry(word), lexicon.isCommon(word) else {
+                    return false
+                }
+                return !words.contains { (span.upperBound ..< longer).contains($0.keys.lowerBound) }
+            }
+        }
+
+        /// How many of the Latin words `words` of a reading of `keys` are typed with a capital and known (see `isKnown`)
+        static func knownWords(of words: [LatinInputGuess.Span], keys: [Character], lexicon: ScriptLexicon?, readsAsProperNoun: (String) -> Bool) -> Int {
+            Self.consideredWords(of: words, keys: keys).count(where: { Self.isKnown($0, lexicon: lexicon, readsAsProperNoun: readsAsProperNoun) })
+        }
+
+        /// How many of the Latin words `words` of a reading of `keys` are typed with a capital and not known
+        static func unknownWords(of words: [LatinInputGuess.Span], keys: [Character], lexicon: ScriptLexicon?, readsAsProperNoun: (String) -> Bool) -> Int {
+            Self.consideredWords(of: words, keys: keys).count(where: { !Self.isKnown($0, lexicon: lexicon, readsAsProperNoun: readsAsProperNoun) })
+        }
+
+        /// The dictionary's classes of proper nouns: 固有名詞 一般, 人名 (一般, 姓, 名), 組織, 地域 (一般, 国)
+        static let properNounClasses = CIDData.固有名詞.cid ... CIDData.地名一般.cid + 1
+    }
+
+    /// Whether the letters `word` (in any case), read as standard romaji (see `KnownCapitalWords.kanaReadings`), are
+    /// a Japanese proper noun: for some reading of at least two kana, the bundled dictionary has an entry with exactly
+    /// that reading, of a class of proper nouns (`KnownCapitalWords.properNounClasses`) and written with a kanji or a
+    /// hiragana (えびの市): a name written in katakana alone is a loanword, which romaji does not spell.
+    /// The supplementary dictionary is asked too when there is one (目黒川, 揖保川 are there); the user's dictionary and
+    /// what was learned are not. Each word is asked once; the answer is kept
+    func readsAsJapaneseProperNoun(_ word: String) -> Bool {
+        let key = word.lowercased()
+        if let known = self.properNounAnswers.answer(for: key) {
+            return known
+        }
+        let supplement = self.supplementaryDictionaryURL
+        let answer = KnownCapitalWords.kanaReadings(of: key).contains { kana in
+            kana.count >= 2 && self.withConverter { $0.bundledDictionaryEntries(reading: kana.toKatakana(), supplementaryDictionaryURL: supplement) }.contains { entry in
+                KnownCapitalWords.properNounClasses.contains(entry.lcid)
+                    && entry.word.unicodeScalars.contains { (0x4E00 ... 0x9FFF).contains($0.value) || (0x3041 ... 0x3096).contains($0.value) }
+            }
+        }
+        self.properNounAnswers.keep(answer, for: key)
+        return answer
+    }
+
+    /// The answers of `readsAsJapaneseProperNoun`, by the word in lower case
+    private let properNounAnswers = KeptAnswers()
+
+    /// Answers kept by word, between the conversion thread and the main thread
+    private final class KeptAnswers: @unchecked Sendable {
+        private let lock = NSLock()
+        private var answers: [String: Bool] = [:]
+
+        func answer(for word: String) -> Bool? {
+            self.lock.withLock { self.answers[word] }
+        }
+
+        func keep(_ answer: Bool, for word: String) {
+            self.lock.withLock { self.answers[word] = answer }
+        }
+    }
+
+    /// A reading of the whole input with what each model says of it
+    private struct ScoredReading {
+        var text: String
+        var words: [LatinInputGuess.Span]
+        var logProbability: Double
+        var stands = false
+        var zenzai = 0.0, judge = 0.0, head = 0.0, written = 0.0
+        /// How many of its words typed with a capital are not known words (see `KnownCapitalWords`); counted only once
+        /// typing has stopped, where it has a weight
+        var unknownCapitalWords = 0
+        /// How many of its words typed with a capital end the letters at a common word against a longer unknown word of
+        /// another reading compared (see `KnownCapitalWords.commonWordEnds`); counted only once typing has stopped, as
+        /// `unknownCapitalWords`, among the readings left after the gap to the one that stands
+        var commonWordEnds = 0
+
+        /// How many spellings nobody types Japanese with the reading takes for kana
+        private func unusualSpellings(in keys: [Character]) -> Int {
+            var (count, run) = (0, [Character]())
+            for index in 0 ... keys.count {
+                if index < keys.count, keys[index].isASCII, keys[index].isLetter || keys[index] == "-", !self.words.contains(where: { $0.keys.contains(index) }) {
+                    run += keys[index].lowercased()
+                } else if !run.isEmpty {
+                    count += StandardRomaji.unusualSpellings(in: run, unfinished: index == keys.count)
+                    run = []
+                }
+            }
+            return count
+        }
+
+        func score(_ weights: WholeReadingWeights, keys: [Character], capitals: [Int], knows: (String) -> Bool) -> Double {
+            var score = weights.layer * self.logProbability + weights.zenzai * self.zenzai + weights.judge * self.judge + weights.written * self.written
+            score += weights.capitalAsKana * Double(capitals.filter { index in !self.words.contains { $0.keys.contains(index) } }.count)
+            for word in self.words where !keys[word.keys].contains(where: \.isUppercase) {
+                score += weights.lowerWord + (knows(String(keys[word.keys])) ? 0 : weights.unknownLower)
+            }
+            score += weights.unusualSpelling * Double(self.unusualSpellings(in: keys))
+            let alone = self.words.contains { $0.keys.count == 1 && keys[$0.keys.lowerBound].isUppercase }
+            score = score + (alone ? weights.headAlone : weights.headName) * self.head + (self.stands ? WholeReadingWeights.keepMargin : 0)
+            return score + weights.unknownCapitalWord * Double(self.unknownCapitalWords) + weights.commonWordEnd * Double(self.commonWordEnds)
+        }
+    }
+
+    /// The Latin words of the reading of the whole input that is clearly better than the one with the Latin words
+    /// `standing`, nil when there is none. The checks compare readings one change at a time, so the identification
+    /// layer's own odds of the whole reading have no say there (案2 against ann2). Here the readings the layer finds
+    /// likely and the one that stands are each scored by the layer, Zenzai, the judge's score for whole readings (see
+    /// `ReadingJudge.wholeScores`) and the capital head together. Once typing has stopped, the few best are written out
+    /// and scored as written too: read in kana, がわ is alike as 側 and as the end of a name, and no score of the kana can
+    /// tell them apart (O側の扉, Ogawaの扉). Once typing has stopped, each known word typed with a capital counts for its
+    /// reading (see `KnownCapitalWords`): Win側 against Wingawa; and a reading that ends the letters at a common word
+    /// where another goes on with an unknown one gains (Go側 against Gogawa). Nil too once the thorough conversion is called off (see
+    /// `callOffThoroughConversion`): it is not shown, and the key typed since waits for what runs here
+    private func readingClearlyBetter(
+        than standing: [LatinInputGuess.Span], input: TypedInput, leftSideContext: String, thorough: Bool, tagger: TaggerScriptIdentifier, judge: any ReadingJudge
+    ) -> [LatinInputGuess.Span]? {
+        let keys = Array(input.keys)
+        let capitals = keys.indices.filter { keys[$0].isASCII && keys[$0].isUppercase }
+        func text(_ words: [LatinInputGuess.Span]) -> String {
+            var segmentation = ScriptSegmentation()
+            segmentation.latinWords = words
+            segmentation.romajiCapitals = capitals
+            return self.composedText(of: input, segmentation: segmentation).convertTarget
+        }
+        // Ways to read the keys that write the same text are one reading, as likely as all of them together
+        var readings: [ScoredReading] = []
+        var places: [String: Int] = [:]
+        let proposed = tagger.readings(of: input, limit: WholeReadingWeights.proposals, other: standing.map(\.keys))
+        let best = proposed.first?.logProbability ?? 0
+        let finished = thorough || input.isComplete
+        // The reading that stands is always among those scored, however far behind the layer has it: left out, nothing
+        // would be compared and it would stay whatever the scores said against it (it is added as the other reading only
+        // when it is not among the layer's `proposals` best)
+        let standingKeys = standing.map(\.keys)
+        func split(_ words: [LatinInputGuess.Span]) -> [LatinInputGuess.Span] {
+            input.clauseEnd.map { end in words.flatMap { $0.split(at: end) } } ?? words
+        }
+        for reading in proposed where reading.other || reading.logProbability > best - WholeReadingWeights.layerGap || reading.words.map(\.keys) == standingKeys {
+            let words = split(reading.words)
+            let text = text(words)
+            // Which keys are letters makes a reading; how they are capitalized is the layer's likeliest way
+            if let place = places[text.lowercased()] {
+                let (total, other) = (readings[place].logProbability, reading.logProbability)
+                readings[place].logProbability = max(total, other) + log1p(exp(-abs(total - other)))
+            } else {
+                places[text.lowercased()] = readings.count
+                var scored = ScoredReading(text: text, words: words, logProbability: reading.logProbability)
+                if finished {
+                    scored.unknownCapitalWords = KnownCapitalWords.unknownWords(of: words, keys: keys, lexicon: tagger.lexicon, readsAsProperNoun: self.readsAsJapaneseProperNoun)
+                }
+                readings.append(scored)
+            }
+        }
+        // Without a score of what stands there is nothing to compare with
+        guard let place = places[text(standing).lowercased()] else {
+            return nil
+        }
+        readings[place].stands = true
+        let gap = finished ? WholeReadingWeights.finishedGap : WholeReadingWeights.typingGap
+        let standingOdds = readings[place].logProbability
+        readings.removeAll { !$0.stands && $0.logProbability <= standingOdds - gap }
+        guard readings.count > 1 else {
+            return nil
+        }
+        // Where each unknown word typed with a capital starts and how far it goes, among the readings compared: a reading
+        // that ends the letters at a common word gains only against one of them (see `KnownCapitalWords.commonWordEnds`)
+        if finished {
+            let longestUnknown = KnownCapitalWords.longestUnknownWords(of: readings.map(\.words), keys: keys, lexicon: tagger.lexicon, readsAsProperNoun: self.readsAsJapaneseProperNoun)
+            for index in readings.indices {
+                readings[index].commonWordEnds = KnownCapitalWords.commonWordEnds(of: readings[index].words, keys: keys, longestUnknown: longestUnknown, lexicon: tagger.lexicon)
+            }
+        }
+        // While typing, the letters romaji has not read yet belong to what comes; once typing has stopped, they are what the
+        // text ends with
+        let unread = finished ? 0 : keys.count - input.typingFrom
+        let cancellation = thorough ? self.thoroughCancellation : nil
+        for index in readings.indices {
+            guard cancellation?.isCancelled != true else {
+                return nil
+            }
+            let reading = readings[index]
+            let compared = unread > 0 && reading.text.suffix(unread).allSatisfy({ $0.isASCII && $0.isLetter }) ? String(reading.text.dropLast(unread)) : reading.text
+            Self.naturalnessScorings.add(1)
+            // Each score once for each text while the input is composed (see `ChoiceScores`)
+            let scores = self.sessionState.choiceScores
+            let zenzaiInput = compared.toKatakana(), judgedText = finished ? reading.text : reading.text + Self.goesOn
+            let model = self.zenzaiCheckWeightURL
+            guard let zenzai = scores.score(.init(kind: .zenzai(leftSideContext: leftSideContext, model: model), text: zenzaiInput), {
+                      self.withConverter(.input, { $0.zenzaiInputLogProbability(zenzaiInput, leftSideContext: leftSideContext, modelURL: model) })
+                  }),
+                  let judged = scores.score(.init(kind: .judge, text: judgedText), { judge.wholeScores(of: [judgedText])?.first }) else {
+                return nil
+            }
+            (readings[index].zenzai, readings[index].judge) = (Double(zenzai), Double(judged))
+            if reading.words.contains(where: { keys[$0.keys.lowerBound].isUppercase }) {
+                guard let head = scores.score(.init(kind: .head, text: reading.text), { judge.capitalScores(of: [reading.text])?.first }) else {
+                    return nil
+                }
+                readings[index].head = Double(head)
+            }
+        }
+        func ranked(_ readings: [ScoredReading], _ weights: WholeReadingWeights) -> [(reading: ScoredReading, score: Double)] {
+            readings.map { ($0, $0.score(weights, keys: keys, capitals: capitals, knows: tagger.knowsWord)) }.sorted { $0.score > $1.score }
+        }
+        var order = ranked(readings, finished ? .finished : .typing)
+        if thorough {
+            var near = order.prefix(WholeReadingWeights.writtenReadings).filter { $0.score > order[0].score - WholeReadingWeights.writtenGap }.map(\.reading)
+            if near.count > 1 {
+                for index in near.indices {
+                    guard let written = self.withConverter(.input, { $0.zenzaiWritten(near[index].text.toKatakana(), leftSideContext: leftSideContext, modelURL: self.zenzaiWeightURL, cancellation: cancellation) }) else {
+                        return nil
+                    }
+                    near[index].written = Double(written.logProbability)
+                }
+                order = ranked(near, .writtenOut)
+            }
+        }
+        return order[0].reading.stands ? nil : order[0].reading.words
     }
 
     /// Whether a Latin word could be meant as Japanese: typed in lower case (hyphens read as ー: e-tone is えーとね),
@@ -2162,7 +2637,7 @@ public final class SegmentsManager {
         func reading(_ words: [LatinInputGuess.Span], upTo: Int?) -> (compared: String, typed: String) {
             var reading = segmentation
             reading.latinWords = words
-            let conversion = self.conversion(of: input, segmentation: reading).text
+            let conversion = self.composedText(of: input, segmentation: reading)
             if let upTo, upTo < input.keys.count {
                 var prefix = ComposingText()
                 prefix.insertAtCursorPosition(Array(conversion.input.prefix(input.elementIndices[upTo])))
@@ -2480,6 +2955,86 @@ public final class SegmentsManager {
 
     /// What the converter sees for `segmentation` of `input` (see `latinWordsConversionText`)
     private func conversion(of input: TypedInput, segmentation: ScriptSegmentation) -> LatinWordsConversion {
+        let elements = self.readingElements(of: input, segmentation: segmentation)
+        var text: ComposingText
+        // Conversion of each prefix of the keys as the converter sees them, to find where a capitalized word may end: only
+        // the capitals left open look there (see `capitalizedWordEntries`), and each prefix converts the input again
+        var convertedPrefixes = [""]
+        if segmentation.openCapitals.isEmpty {
+            text = Self.composed(elements)
+        } else {
+            text = ComposingText()
+            for element in elements {
+                text.insertAtCursorPosition([element])
+                if case .compositionSeparator = element.piece {
+                    continue
+                }
+                convertedPrefixes.append(text.convertTarget)
+            }
+        }
+        if let end = self.clauseEnd {
+            // The clause being converted ends at the same element (Shift+← / → move it, see `clauseEnd`)
+            text = Self.cutting(text, at: end)
+        }
+        return LatinWordsConversion(
+            text: text,
+            words: segmentation.latinWords.map { input.elementIndices[$0.keys.lowerBound] ..< input.elementIndices[$0.keys.upperBound - 1] + 1 },
+            capitalizedWords: Self.capitalizedWordEntries(
+                keys: input.keys,
+                capitals: segmentation.openCapitals,
+                knownWords: segmentation.latinWords,
+                convertedPrefixes: convertedPrefixes
+            ),
+            uncertainWords: Self.uncertainWordEntries(input: input, words: segmentation.uncertainWords)
+        )
+    }
+
+    /// For tests: the text alone (see `composedText`) and the text of the whole conversion for `segmentation` of the
+    /// input as it is now; nil when a piece of the input is not a key
+    func textAloneAndWhole(_ segmentation: ScriptSegmentation) -> (alone: ComposingText, whole: ComposingText)? {
+        guard let input = TypedInput(self.composingText, clauseEnd: self.clauseEnd) else {
+            return nil
+        }
+        return (self.composedText(of: input, segmentation: segmentation), self.conversion(of: input, segmentation: segmentation).text)
+    }
+
+    /// For tests: the scores of the choice among whole readings kept while the input is composed
+    var choiceScores: ChoiceScores {
+        self.sessionState.choiceScores
+    }
+
+    /// The text the converter sees for `segmentation` of `input`, as `conversion(of:segmentation:)` makes it, without
+    /// the entries that go with it: for what reads only the text
+    private func composedText(of input: TypedInput, segmentation: ScriptSegmentation) -> ComposingText {
+        var text = Self.composed(self.readingElements(of: input, segmentation: segmentation))
+        if let end = self.clauseEnd {
+            text = Self.cutting(text, at: end)
+        }
+        return text
+    }
+
+    /// `elements` inserted into an empty text one after another, in one insertion where that makes the same text: each
+    /// insertion converts again all the input before the cursor, so one at a time takes time growing with the square of
+    /// the length. Inserted one at a time, each element goes at the end of what is there as long as the text converts
+    /// to something (an empty text takes the next element at its start), and the last insertion converts all the
+    /// elements, as one insertion of them all does. A composition separator is not an element like the others (a frozen
+    /// one is dropped when another element follows it, and it converts to nothing): with one, they go one at a time.
+    /// Keys and characters convert to something from the first on, so the text is never empty after the first element
+    static func composed(_ elements: [ComposingText.InputElement]) -> ComposingText {
+        var text = ComposingText()
+        if elements.contains(where: { $0.piece == .compositionSeparator }) {
+            for element in elements {
+                text.insertAtCursorPosition([element])
+            }
+            return text
+        }
+        text.insertAtCursorPosition(elements)
+        return text
+    }
+
+    /// The input elements the converter sees for `segmentation` of `input`: the keys of its Latin words as their
+    /// letters, and the marks and capitals written as they are
+    private func readingElements(of input: TypedInput, segmentation: ScriptSegmentation) -> [ComposingText.InputElement] {
         var elements = self.composingText.input
         let punctuation = Self.halfWidthPunctuation(in: input, latinWords: segmentation.latinWords)
         for word in segmentation.latinWords {
@@ -2513,31 +3068,7 @@ public final class SegmentsManager {
             let lowercased = Character(input.keys[index].lowercased())
             elements[input.elementIndices[index]] = .init(piece: .key(intention: nil, input: lowercased, modifiers: []), inputStyle: element.inputStyle)
         }
-        var text = ComposingText()
-        // Conversion of each prefix of the keys as the converter sees them, to find where a capitalized word may end
-        var convertedPrefixes = [""]
-        for element in elements {
-            text.insertAtCursorPosition([element])
-            if case .compositionSeparator = element.piece {
-                continue
-            }
-            convertedPrefixes.append(text.convertTarget)
-        }
-        if let end = self.clauseEnd {
-            // The clause being converted ends at the same element (Shift+← / → move it, see `clauseEnd`)
-            text = Self.cutting(text, at: end)
-        }
-        return LatinWordsConversion(
-            text: text,
-            words: segmentation.latinWords.map { input.elementIndices[$0.keys.lowerBound] ..< input.elementIndices[$0.keys.upperBound - 1] + 1 },
-            capitalizedWords: Self.capitalizedWordEntries(
-                keys: input.keys,
-                capitals: segmentation.openCapitals,
-                knownWords: segmentation.latinWords,
-                convertedPrefixes: convertedPrefixes
-            ),
-            uncertainWords: Self.uncertainWordEntries(input: input, words: segmentation.uncertainWords)
-        )
+        return elements
     }
 
     /// Whether the input has a hyphen or a punctuation mark written in half width even without Latin words (3-2-1, 1.1)
@@ -2821,7 +3352,29 @@ public final class SegmentsManager {
     /// those longest first, from several conversions, and one of them can be the whole of what is left (東京に行きます):
     /// committing that clause would commit everything. None when the best conversion is one clause, so the clause
     /// converted is the whole input
-    static func firstClauses(of converted: ConversionResult, typed: String, allowed: [DicdataElement]) -> [Candidate] {
+    ///
+    /// When Shift+← / → moved the end of the clause, `end` is the element it ends before (see `clauseEnd`) and the input
+    /// with its cursor there: the first clauses are then what the conversions write up to it, the best conversion's first
+    static func firstClauses(
+        of converted: ConversionResult,
+        endingAt end: (text: ComposingText, element: Int)? = nil,
+        typed: String,
+        allowed: [DicdataElement]
+    ) -> [Candidate] {
+        if let end, !end.text.isAtEndIndex {
+            let surface = end.text.convertTargetCursorPosition
+            let best = converted.mainResults.first.flatMap { Self.start(of: $0, surface: surface) }.map {
+                Self.writesUntypedLetters($0, typed: typed, allowed: allowed) ? Self.writingReadings(of: $0, typed: typed, allowed: allowed) ?? $0 : $0
+            }
+            let others = converted.firstClauseResults.filter { candidate in
+                candidate.text != best?.text && candidate.data.reduce(0) { $0 + $1.ruby.count } == surface
+            }
+            return ((best.map { [$0] } ?? []) + others).map { candidate in
+                var candidate = candidate
+                candidate.composingCount = .inputCount(end.element)
+                return candidate
+            }
+        }
         guard let best = converted.mainResults.first, let clause = Self.firstClause(of: best) else {
             return converted.firstClauseResults
         }
@@ -2833,6 +3386,22 @@ public final class SegmentsManager {
             chosen = Self.writingReadings(of: chosen, typed: typed, allowed: allowed) ?? chosen
         }
         return [chosen] + converted.firstClauseResults.filter { $0.text != chosen.text }
+    }
+
+    /// The words of `candidate` that take the first `surface` characters of the reading. Nil when one runs across there
+    private static func start(of candidate: Candidate, surface: Int) -> Candidate? {
+        guard candidate.text == candidate.data.map(\.word).joined() else {
+            return nil
+        }
+        var count = 0
+        let data = Array(candidate.data.prefix { element in
+            defer { count += element.ruby.count }
+            return count < surface
+        })
+        guard let last = data.last, data.reduce(0, { $0 + $1.ruby.count }) == surface else {
+            return nil
+        }
+        return Candidate(text: data.map(\.word).joined(), value: candidate.value, composingCount: .surfaceCount(surface), lastMid: last.mid, data: data)
     }
 
     /// The first clause of `candidate`, by the converter's own rule for where a clause ends (a word that is not a
@@ -3024,7 +3593,8 @@ public final class SegmentsManager {
         guard let rawCandidates else {
             return nil
         }
-        if !self.didExperienceSegmentEdition {
+        // The clause that Shift+→ took to the end of the input is the whole input, whatever its conversion's first clause
+        if !self.didExperienceSegmentEdition || self.clauseEnd != nil {
             let isWhole = { (candidate: Candidate) in self.composingText.isWholeComposingText(composingCount: candidate.composingCount) }
             // The first of the first clauses is the clause converted (see `firstClauses`). The converter's own first
             // clauses are longest first, so then any of them that is the whole input makes it the clause
@@ -3130,6 +3700,9 @@ public final class SegmentsManager {
         /// before the input, for example)
         var left: String?
         var right: String?
+        /// The words of the sentence before the input that are decided: the clauses moved past with → (see
+        /// `moveClauseFocus`). They are part of what is converted, not of the context
+        var precedingWords: [DicdataElement] = []
         /// What the app has on the left, which the naturalness checks of Latin words read whatever the conversion is given
         var appLeft: String?
     }
@@ -3143,22 +3716,27 @@ public final class SegmentsManager {
     /// for the clause converted after them as committed text would be, whichever key converts it (→, Shift+← / →)
     @MainActor func conversionContexts(left: String? = nil, right: String? = nil) -> ConversionContexts {
         let appLeft = self.getCleanLeftSideContext(maxCount: ContextLength.conversion)
+        let earlier: (context: String, words: [DicdataElement]) = left == nil ? self.earlierText() : ("", [])
         return ConversionContexts(
-            left: left ?? self.leftContext(after: appLeft),
+            left: left ?? (earlier.context.isEmpty ? appLeft : (appLeft ?? "") + earlier.context),
             right: right ?? self.getCleanRightSideContext(maxCount: ContextLength.conversion),
+            precedingWords: earlier.words,
             appLeft: appLeft
         )
     }
 
-    /// `appLeft`, the app's left context, followed by the clauses moved past (see `conversionContexts`); `appLeft` as it
-    /// is when there are none. A Latin word that stands for a Japanese name is context as the name (大阪 for Osaka), as
-    /// when the whole input was converted (see `contextWord`). The app's part is read up to `ContextLength.conversion`,
-    /// the clauses' in full
-    @MainActor private func leftContext(after appLeft: String?) -> String? {
-        guard !self.earlierClauses.isEmpty else {
-            return appLeft
+    /// The clauses moved past, as the conversion of the whole input read them: up to the last Latin word as context, where
+    /// the Latin word stands for a Japanese name as the name (大阪 for Osaka, see `contextWord`), since the input after a
+    /// Latin word is converted on its own, and what follows as words of the sentence being converted
+    @MainActor private func earlierText() -> (context: String, words: [DicdataElement]) {
+        guard let afterLatin = self.earlierClauses.lastIndex(where: { $0.candidate.text.contains { $0.isASCII && $0.isLetter } })
+            .map({ $0 + 1 }) ?? (self.earlierClauses.isEmpty ? nil : 0) else {
+            return ("", [])
         }
-        return (appLeft ?? "") + self.earlierClauses.map { self.japaneseName(of: $0.candidate.text) ?? $0.candidate.text }.joined()
+        return (
+            self.earlierClauses[..<afterLatin].map { self.japaneseName(of: $0.candidate.text) ?? $0.candidate.text }.joined(),
+            self.earlierClauses[afterLatin...].flatMap(\.candidate.data)
+        )
     }
 
     /// Converts the input with `contexts` around it (see `updateRawCandidate(requestRichCandidates:forcedLeftSideContext:forcedRightSideContext:thorough:)`).
@@ -3229,6 +3807,8 @@ public final class SegmentsManager {
         let contextWord = self.context.useZenzai ? latinWordsText.flatMap { Self.contextWord(of: $0) } : nil
         let contextName = contextWord.flatMap { self.japaneseName(of: $0.word) }
         func convert(zenzai: Bool) -> ConversionResult {
+            // The words decided before the input, until the conversion goes on after a Latin word
+            var precedingWords = contexts.precedingWords
             // The input as typed ends the clause where the converter's text does (see `cutting`)
             var text = latinWordsText?.text ?? (self.clauseEnd == nil ? self.composingText : Self.cutting(self.composingText, at: self.clauseEnd))
             var leftSideContext = leftSideContext
@@ -3240,8 +3820,7 @@ public final class SegmentsManager {
                 if start == 0 {
                     around = (nil, contextWord)
                 } else if contextName != nil {
-                    var before = ComposingText()
-                    before.insertAtCursorPosition(Array(text.input[..<start]))
+                    let before = Self.part(of: text, elements: 0 ..< start, clauseEnd: self.clauseEnd)
                     // The name is the right context of the head: 橋は before Osaka, where はしは alone reads otherwise
                     let head = self.withConverter(.head) { converter in
                         converter.requestCandidates(
@@ -3251,7 +3830,9 @@ public final class SegmentsManager {
                                 rightSideContext: contextName,
                                 requestRichCandidates: false,
                                 requireJapanesePrediction: .disabled,
-                                requireEnglishPrediction: .disabled
+                                requireEnglishPrediction: .disabled,
+                                endsClauseAtCursor: true,
+                                precedingWords: precedingWords
                             )
                         ).mainResults.first
                     }
@@ -3261,12 +3842,12 @@ public final class SegmentsManager {
                 }
             }
             if let around {
-                text.prefixComplete(composingCount: .inputCount(around.word.elements.upperBound))
-                leftSideContext = (leftSideContext ?? "") + (around.head?.text ?? "") + (contextName ?? around.word.word)
+                text = Self.part(of: text, elements: around.word.elements.upperBound ..< text.input.count, clauseEnd: self.clauseEnd)
+                leftSideContext = (leftSideContext ?? "") + precedingWords.map(\.word).joined() + (around.head?.text ?? "") + (contextName ?? around.word.word)
+                precedingWords = []
             }
-            // Zenzai converts up to the cursor that Shift+← / → moved, and the converter on its own the whole input: when
-            // Zenzai does not convert (in its place, or Zenzai off), it gets the part up to the cursor, or the clause
-            // would cover the whole input again
+            // The whole input is converted, wherever Shift+← / → moved the end of the clause: that is a place no word may
+            // run across, so the clause is the start of a conversion of the input, as it is after Space
             let replacingZenzai = !zenzai && self.context.useZenzai
             return self.withConverter(replacingZenzai ? .plain : .input) { converter in
                 // The sessions where the converter decides by the entries (Zenzai rejects candidates made from them)
@@ -3274,7 +3855,7 @@ public final class SegmentsManager {
                     self.startingOverForChangedEntries(latinWordsText?.entries ?? [], plain: replacingZenzai, converter: converter)
                 }
                 let result = converter.requestCandidates(
-                    !withZenzai && !text.isAtEndIndex ? text.prefixToCursorPosition() : text,
+                    text,
                     options: self.options(
                         leftSideContext: leftSideContext,
                         rightSideContext: rightSideContext,
@@ -3282,7 +3863,9 @@ public final class SegmentsManager {
                         requireJapanesePrediction: Config.DebugPredictiveTyping().value ? .manualMix : .disabled,
                         requireEnglishPrediction: Config.DebugPredictiveTyping().value ? .manualMix : .disabled,
                         zenzai: zenzai,
-                        thorough: thorough
+                        thorough: thorough,
+                        endsClauseAtCursor: true,
+                        precedingWords: precedingWords
                     )
                 )
                 if let around {
@@ -3323,7 +3906,8 @@ public final class SegmentsManager {
         }
         if requestRichCandidates {
             // The clauses are shown (Space, or a clause committed): the first one is that of the best conversion
-            converted.firstClauseResults = Self.firstClauses(of: converted, typed: typed, allowed: allowed)
+            let seen = latinWordsText?.text ?? Self.cutting(self.composingText, at: self.clauseEnd)
+            converted.firstClauseResults = Self.firstClauses(of: converted, endingAt: self.clauseEnd.map { (seen, $0) }, typed: typed, allowed: allowed)
             candidates = counting(converted)
         }
         self.rawCandidates = Self.preferringTypedLetters(candidates, typed: typed, allowed: allowed) {
@@ -3335,19 +3919,20 @@ public final class SegmentsManager {
             let readTheOtherWay = self.withConverter(.plain) { converter in
                 self.startingOverForChangedEntries(allowed, plain: true, converter: converter)
                 return converter.requestCandidates(
-                    otherReading.text.isAtEndIndex ? otherReading.text : otherReading.text.prefixToCursorPosition(),
+                    otherReading.text,
                     options: self.options(
                         leftSideContext: leftSideContext,
                         rightSideContext: rightSideContext,
                         requestRichCandidates: true,
                         requireJapanesePrediction: .disabled,
                         requireEnglishPrediction: .disabled,
-                        zenzai: false
+                        zenzai: false,
+                        endsClauseAtCursor: true
                     )
                 )
             }
             var other = readTheOtherWay
-            other.firstClauseResults = Self.firstClauses(of: readTheOtherWay, typed: typed, allowed: allowed)
+            other.firstClauseResults = Self.firstClauses(of: readTheOtherWay, endingAt: self.clauseEnd.map { (otherReading.text, $0) }, typed: typed, allowed: allowed)
             other = Self.countingInputs(of: other, convertedFrom: otherReading.text, words: otherReading.words)
             self.rawCandidates = Self.offering(other, in: rawCandidates)
             self.offeredTexts = Set([other.firstClauseResults.first?.text, other.mainResults.first?.text].compactMap { $0 })
@@ -3361,12 +3946,8 @@ public final class SegmentsManager {
         }
     }
 
-    /// Keeps the best conversion of the whole input (see `wholeConversion`) when the input was converted as a whole:
-    /// while the end of the clause is moved, the conversion is of the input up to it, and the one kept still shows the rest
+    /// Keeps the best conversion of the whole input (see `wholeConversion`)
     private func keepWholeConversion() {
-        guard self.composingText.isAtEndIndex else {
-            return
-        }
         self.wholeConversion = self.rawCandidates?.mainResults.first { self.composingText.isWholeComposingText(composingCount: $0.composingCount) }
     }
 
@@ -3387,17 +3968,14 @@ public final class SegmentsManager {
     /// copies; a word in the middle only when it is a name, to leave the rest to one conversion. The candidates get the
     /// text before the word and the word back in front (see `joining`), so they still cover the whole input
     static func contextWord(of conversion: LatinWordsConversion) -> ContextWord? {
-        // The cursor that Shift+← / → moved: a clause ending at or inside the word is converted as a whole
-        let cursor = conversion.text.prefixToCursorPosition().input.count
-        guard let range = conversion.words.first, range.upperBound < cursor else {
+        let count = conversion.text.input.count
+        guard let range = conversion.words.first, range.upperBound < count else {
             return nil
         }
         let letters = conversion.text.input[range].compactMap { element -> Character? in
             if case .character(let character) = element.piece { character } else { nil }
         }
-        var rest = conversion.text
-        rest.prefixComplete(composingCount: .inputCount(range.upperBound))
-        guard letters.count == range.count, !rest.prefixToCursorPosition().convertTarget.isEmpty else {
+        guard letters.count == range.count, !Self.part(of: conversion.text, elements: range.upperBound ..< count, clauseEnd: nil).convertTarget.isEmpty else {
             return nil
         }
         return ContextWord(word: String(letters), elements: range)
@@ -3729,6 +4307,23 @@ public final class SegmentsManager {
         }
     }
 
+    /// The whole reading as the end of the input makes it, as Space converts it: a trailing n becomes ん (ぱそこn is
+    /// ぱそこん). Only a copy of the input is ended, so what is typed next still continues the n.
+    @MainActor private var endedConvertTarget: String {
+        Self.ended(self.composingText, inputStyle: self.lastInputStyle)
+    }
+
+    /// The reading of `text` as the end of the input makes it (see `endedConvertTarget`)
+    private static func ended(_ text: ComposingText, inputStyle: InputStyle) -> String {
+        var text = text
+        guard text.input.last?.piece != .compositionSeparator else {
+            return text.convertTarget
+        }
+        _ = text.moveCursorFromCursorPosition(count: text.convertTarget.count - text.convertTargetCursorPosition)
+        text.insertAtCursorPosition([.init(piece: .compositionSeparator, inputStyle: inputStyle)])
+        return text.convertTarget
+    }
+
     @MainActor
     public func getModifiedRubyCandidate(inputState: InputState, _ transform: (String) -> String) -> Candidate {
         let (ruby, composingCount): (String, ComposingCount) = switch inputState {
@@ -3737,11 +4332,11 @@ public final class SegmentsManager {
                 // Join all `ruby` values in `selectedCandidate.data` and return the result
                 (selectedRuby, .surfaceCount(selectedRuby.count))
             } else {
-                // With no selection, return convertTarget
-                (self.convertTarget, .inputCount(self.composingText.input.count))
+                // With no selection, the whole reading
+                (self.endedConvertTarget, .inputCount(self.composingText.input.count))
             }
         case .composing, .previewing, .none, .attachDiacritic, .unicodeInput:
-            (self.convertTarget, .inputCount(self.composingText.input.count))
+            (self.endedConvertTarget, .inputCount(self.composingText.input.count))
         }
         let candidateText = transform(ruby)
         return Candidate(
@@ -3955,7 +4550,9 @@ public final class SegmentsManager {
     /// written in romaji (heibee for 平兵衛), the worst error, and when Zenzai wrote letters that were not typed the
     /// converter's own conversion took its place. Either way the conversion shown stands
     private func thoroughConversionWritesLetters(notIn shown: String) -> Bool {
-        self.zenzaiWroteUntypedLetters || Self.writesLettersNotIn(shown, self.composingDisplayText)
+        // Letters come from the reading chosen (see `readingClearlyBetter`), or from words of the dictionary (CD for しーでぃー),
+        // which the conversion made while typing has too
+        self.zenzaiWroteUntypedLetters || Self.writesLettersNotIn(([shown] + self.wordsChosen).joined(separator: " "), self.composingDisplayText)
     }
 
     /// Puts back the conversion that the thorough one took the place of on the screen (see `showThoroughConversion`), for
@@ -4653,6 +5250,77 @@ private extension ComposingText {
 }
 
 /// A count added to and read from any thread
+/// The scores the choice among whole readings got (see `SegmentsManager.readingClearlyBetter`) while the input is
+/// composed: Zenzai's for the reading it was given after the text before the cursor, the judge's for the whole reading
+/// and the capital head's, each for the text it was given. At each key most of the readings compared give a text that
+/// was scored at the key before (the letters romaji has not read yet are left out of what Zenzai scores, and a key
+/// that adds such a letter leaves it as it was), and a score depends only on what it was given. The most recently used
+/// `capacity` are kept, and none once the input ends (see `SegmentsManager.stopConversion`). Safe to use from the main
+/// thread and the conversion thread
+final class ChoiceScores: @unchecked Sendable {
+    enum Kind: Hashable {
+        case zenzai(leftSideContext: String, model: URL)
+        case judge
+        case head
+    }
+
+    struct Key: Hashable {
+        var kind: Kind
+        var text: String
+    }
+
+    static let capacity = 64
+    private let lock = NSLock()
+    private var values: [Key: Float] = [:]
+    /// The keys from the least recently used
+    private var order: [Key] = []
+
+    /// The score kept for `key`, else what `make` gives, kept when there is one
+    func score(_ key: Key, _ make: () -> Float?) -> Float? {
+        if let kept = self.kept(key) {
+            return kept
+        }
+        // Made outside the lock: a model run takes long
+        guard let value = make() else {
+            return nil
+        }
+        self.lock.withLock {
+            if self.values.updateValue(value, forKey: key) != nil {
+                self.order.removeAll { $0 == key }
+            }
+            self.order.append(key)
+            if self.order.count > Self.capacity {
+                self.values[self.order.removeFirst()] = nil
+            }
+        }
+        return value
+    }
+
+    /// The score kept for `key`, now the most recently used
+    func kept(_ key: Key) -> Float? {
+        self.lock.withLock {
+            guard let value = self.values[key] else {
+                return nil
+            }
+            if let place = self.order.firstIndex(of: key) {
+                self.order.append(self.order.remove(at: place))
+            }
+            return value
+        }
+    }
+
+    func removeAll() {
+        self.lock.withLock {
+            self.values.removeAll()
+            self.order.removeAll()
+        }
+    }
+
+    var count: Int {
+        self.lock.withLock { self.values.count }
+    }
+}
+
 final class SharedCount: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0

@@ -5,9 +5,11 @@ import MLXLMCommon
 
 /// A `ReadingJudge` run by Core ML on the Neural Engine: a small encoder (a ModernBERT-Ja reranker trained on readings)
 /// whose model takes `input_ids` and `attention_mask` of a fixed length and gives `score`. The capital head (see
-/// `ReadingJudge.capitalScores`) is a model of its own beside it, with the same inputs, that gives `score_alone`. The
-/// directory holds the model (model.mlmodelc as compiled, or model.mlpackage to compile), the capital head when there
-/// is one (capital.mlmodelc or capital.mlpackage) and the tokenizer of both (tokenizer.json, tokenizer_config.json)
+/// `ReadingJudge.capitalScores`) is a model of its own beside it, with the same inputs, that gives `score_alone`; so is
+/// the model for whole readings (see `ReadingJudge.wholeScores`), which gives `score` as the judge's does. The directory
+/// holds the model (model.mlmodelc as compiled, or model.mlpackage to compile), the capital head when there is one
+/// (capital.mlmodelc or capital.mlpackage), the model for whole readings when there is one (whole.mlmodelc or
+/// whole.mlpackage) and the tokenizer of all of them (tokenizer.json, tokenizer_config.json)
 public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
     private let model: MLModel
     private let tokenizer: any MLXLMCommon.Tokenizer
@@ -16,6 +18,8 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
     /// The model that gives `score_alone` (see `ReadingJudge.capitalScores`): the capital head's own, else the judge's
     /// model when it has that output too, else none
     private let capitalModel: MLModel?
+    /// The model that gives `score` for whole readings (see `ReadingJudge.wholeScores`), when the directory has one
+    private let wholeModel: MLModel?
     private let lock = NSLock()
 
     /// Loads the model in `directory` and waits for it
@@ -35,21 +39,22 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
             throw ContinuationError.failed("判定のモデルを読み込めませんでした")
         }
         let files = try result.get()
-        try self.init(tokenizer: files.tokenizer, compiledModel: files.model, capitalModel: files.capital)
+        try self.init(tokenizer: files.tokenizer, compiledModel: files.model, capitalModel: files.capital, wholeModel: files.whole)
     }
 
     /// Loads the model in `directory`
     public static func load(directory: URL) async throws -> CoreMLReadingJudge {
         let files = try await Self.files(in: directory)
-        return try CoreMLReadingJudge(tokenizer: files.tokenizer, compiledModel: files.model, capitalModel: files.capital)
+        return try CoreMLReadingJudge(tokenizer: files.tokenizer, compiledModel: files.model, capitalModel: files.capital, wholeModel: files.whole)
     }
 
-    /// What a judge's directory holds: the tokenizer, the model compiled, and the capital head compiled when the
-    /// directory has one
+    /// What a judge's directory holds: the tokenizer, the model compiled, and the capital head and the model for whole
+    /// readings compiled when the directory has them
     private struct Files {
         let tokenizer: any MLXLMCommon.Tokenizer
         let model: URL
         let capital: URL?
+        let whole: URL?
     }
 
     /// The files in `directory`, the models as shipped or compiled now
@@ -66,10 +71,10 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
         guard let model = try await compiled("model") else {
             throw ContinuationError.failed("判定のモデルがありません")
         }
-        return Files(tokenizer: tokenizer, model: model, capital: try await compiled("capital"))
+        return Files(tokenizer: tokenizer, model: model, capital: try await compiled("capital"), whole: try await compiled("whole"))
     }
 
-    private init(tokenizer: any MLXLMCommon.Tokenizer, compiledModel compiled: URL, capitalModel capital: URL?) throws {
+    private init(tokenizer: any MLXLMCommon.Tokenizer, compiledModel compiled: URL, capitalModel capital: URL?, wholeModel whole: URL?) throws {
         let configuration = MLModelConfiguration()
         // Not the CPU alone: the models are in fp16, which overflows there
         configuration.computeUnits = .cpuAndNeuralEngine
@@ -90,6 +95,15 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
         } else {
             self.capitalModel = model.modelDescription.outputDescriptionsByName["score_alone"] != nil ? model : nil
         }
+        if let whole {
+            let wholeModel = try MLModel(contentsOf: whole, configuration: configuration)
+            guard Self.length(of: wholeModel) == length, wholeModel.modelDescription.outputDescriptionsByName["score"] != nil else {
+                throw ContinuationError.failed("読み全体の判定のモデルの形が分かりません")
+            }
+            self.wholeModel = wholeModel
+        } else {
+            self.wholeModel = nil
+        }
     }
 
     /// How many tokens `model` takes
@@ -103,6 +117,14 @@ public final class CoreMLReadingJudge: ReadingJudge, @unchecked Sendable {
 
     public func capitalScores(of readings: [String]) -> [Float]? {
         self.capitalModel.flatMap { self.outputs(of: readings, named: "score_alone", by: $0) }
+    }
+
+    public var judgesWholeReadings: Bool {
+        self.wholeModel != nil
+    }
+
+    public func wholeScores(of readings: [String]) -> [Float]? {
+        self.wholeModel.flatMap { self.outputs(of: readings, named: "score", by: $0) }
     }
 
     /// The output `name` of `model` for each of `readings`

@@ -29,6 +29,9 @@ constexpr char kNudge[] = "\u200B";
 /// The modifiers as X11 numbers them
 constexpr guint kModifiers = 0xFF;
 
+/// How the candidates are listed: one under the other
+constexpr IBusOrientation kOrientation = IBUS_ORIENTATION_VERTICAL;
+
 class Input;
 
 /// What all inputs of this process share: the connection, the settings
@@ -166,7 +169,14 @@ public:
 
     void contentType(guint purpose, guint hints) {
         secret_ = purpose == IBUS_INPUT_PURPOSE_PASSWORD || purpose == IBUS_INPUT_PURPOSE_PIN || (hints & IBUS_INPUT_HINT_PRIVATE) != 0;
+        // A field of vertical text, as the app tells it (GTK_INPUT_HINT_VERTICAL_WRITING). IBus's daemon tells the panel
+        // too, and the panel places the window: a vertical list to the left of the cursor's column, its top at the cursor,
+        // a horizontal one below the column. The engine draws nothing; its part is a vertical list (see orientation)
+        verticalWriting_ = (hints & IBUS_INPUT_HINT_VERTICAL_WRITING) != 0;
     }
+
+    /// The candidates' orientation: in vertical writing a vertical list always, so that the panel puts it beside the column
+    IBusOrientation orientation() const { return verticalWriting_ ? IBUS_ORIENTATION_VERTICAL : kOrientation; }
 
     void activateProperty(const std::string &key, guint state) {
         auto dot = key.find('.');
@@ -340,7 +350,7 @@ private:
         auto size = std::clamp(view.value("pageSize", 9), 1, 16);
         bool numbered = view.value("numbered", false);
         ibus_lookup_table_set_page_size(lookupTable_, static_cast<guint>(size));
-        ibus_lookup_table_set_orientation(lookupTable_, IBUS_ORIENTATION_VERTICAL);
+        ibus_lookup_table_set_orientation(lookupTable_, orientation());
         for (int index = 0; index < size; index++) {
             ibus_lookup_table_set_label(lookupTable_, static_cast<guint>(index),
                                         ibus_text_new_from_string(numbered ? std::to_string(index + 1).c_str() : kNoLabel));
@@ -463,6 +473,8 @@ private:
     guint held_ = 0;
     /// A password field
     bool secret_ = false;
+    /// A field of vertical text (see contentType)
+    bool verticalWriting_ = false;
     /// The server knows this input
     bool known_ = false;
 };

@@ -54,4 +54,19 @@ struct KeyTranslationTests {
         #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF28)) == .modeToggle)
         #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF29)) == .modeToggle)
     }
+
+    @Test("変換・無変換で入力を切り替えるときは、かなと英数のキーそのもの。既定と convert は今までどおり")
+    func henkanKeys() {
+        for modifiers: UInt32 in [0, LinuxKey.Modifier.shift, LinuxKey.Modifier.control, LinuxKey.Modifier.alt] {
+            #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF23, modifiers: modifiers), henkanKeys: .switchMode)
+                == KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF31, modifiers: modifiers)))
+            #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF22, modifiers: modifiers), henkanKeys: .switchMode)
+                == KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF34, modifiers: modifiers)))
+        }
+        #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF23), henkanKeys: .convert) == .henkan)
+        #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF22), henkanKeys: .convert) == .muhenkan)
+        // Other keys are the same either way
+        #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0x61), henkanKeys: .switchMode) == KeyTranslation.meaning(of: LinuxKey(symbol: 0x61)))
+        #expect(KeyTranslation.meaning(of: LinuxKey(symbol: 0xFF2A), henkanKeys: .switchMode) == .modeToggle)
+    }
 }

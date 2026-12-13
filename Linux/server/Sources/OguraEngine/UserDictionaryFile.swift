@@ -12,12 +12,16 @@ struct UserDictionaryFile {
         var size: Int
     }
 
-    /// ~/.config/ogura/dictionary.tsv
+    /// ~/.config/ogura/dictionary.tsv; on Windows %APPDATA%\Ogura\dictionary.tsv
     static func defaultURL() -> URL {
+        #if os(Windows)
+        return AppContainer.settingsDirectoryURL().appendingPathComponent("dictionary.tsv", isDirectory: false)
+        #else
         let environment = ProcessInfo.processInfo.environment["XDG_CONFIG_HOME"]
         let folder = environment.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config", isDirectory: true)
         return folder.appendingPathComponent("ogura/dictionary.tsv", isDirectory: false)
+        #endif
     }
 
     init(url: URL) {

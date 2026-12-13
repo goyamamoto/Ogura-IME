@@ -1,0 +1,72 @@
+llama.cpp's Vulkan backend computes in single precision for Ogura, whatever the environment says: no half precision
+(fp16), no NV_cooperative_matrix2 and no KHR_cooperative_matrix. Linux only (Linux/tools/build_llama.sh).
+Why: genmai's values pass half precision's largest number, 65,504 (2nd layer's ffn_down 1.2e5, the residual 1.36e5,
+K·Q 3.7e6). With fp16 the matrix products overflow and every logit is NaN; NV_cooperative_matrix2 sums in half
+precision whether fp16 is on or not (NaN on an RTX 5060 with GGML_VK_DISABLE_F16 alone); with fp16 off but
+KHR_cooperative_matrix on, the quantized matrix products have no pipeline made for single precision sums, and the first
+one is called empty (SIGSEGV). With all three off the logits are finite and within 0.53 of an F32 reference (lavapipe;
+on the RTX 5060 0 non-finite, 10.6 ms for one evaluation against 30.8 on the processor).
+How: the three variables that turn them off read as set, in this file only (a macro of this file: the process's
+environment is not touched), so device creation and its printed line both follow; no other variable changes.
+Also: the device's free memory comes from VK_EXT_memory_budget (the heap's budget, at most its size, less what is
+used), as later llama.cpp has it; b4846 gave the heap's size as free. Without the extension it still does, so a free
+amount equal to the total means not known.
+
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+--- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
++++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
+@@ -29,6 +29,20 @@
+ 
+ #include "ggml-vulkan-shaders.hpp"
+ 
++// Ogura: half precision and both kinds of cooperative matrices always off (see Tools/patches/llama-cpp-vulkan-fp32.patch):
++// the variables that turn them off read as set, the others as the environment has them
++static char * ggml_vk_ogura_getenv(const char * name) {
++    static char set[] = "1";
++    if (strcmp(name, "GGML_VK_DISABLE_F16") == 0 || strcmp(name, "GGML_VK_DISABLE_COOPMAT") == 0 ||
++        strcmp(name, "GGML_VK_DISABLE_COOPMAT2") == 0) {
++        return set;
++    }
++    return getenv(name);
++}
++#define getenv ggml_vk_ogura_getenv
++// Ogura: a mark that the library is patched (Linux/tools/build_llama.sh checks it)
++extern "C" __attribute__((used)) const char ggml_vk_ogura_single_precision[] = "ogura-vulkan-fp32";
++
+ #define CEIL_DIV(M, N) (((M) + (N)-1) / (N))
+ 
+ #define VK_VENDOR_ID_AMD 0x1002
+@@ -8374,12 +8388,31 @@ void ggml_backend_vk_get_device_memory(int device, size_t * free, size_t * total
+ 
+     vk::PhysicalDevice vkdev = vk_instance.instance.enumeratePhysicalDevices()[vk_instance.device_indices[device]];
+ 
+-    vk::PhysicalDeviceMemoryProperties memprops = vkdev.getMemoryProperties();
++    // Ogura: what is free from VK_EXT_memory_budget (the heap's budget, at most its size, less what is used: as later
++    // llama.cpp does); without the extension the heap's size for both, which tells that what is free is not known
++    bool budget = false;
++    for (const vk::ExtensionProperties& properties : vkdev.enumerateDeviceExtensionProperties()) {
++        if (strcmp(properties.extensionName, "VK_EXT_memory_budget") == 0) {
++            budget = true;
++            break;
++        }
++    }
++    vk::PhysicalDeviceMemoryBudgetPropertiesEXT budgetprops;
++    vk::PhysicalDeviceMemoryProperties2 memprops = {};
++    if (budget) {
++        memprops.pNext = &budgetprops;
++    }
++    vkdev.getMemoryProperties2(&memprops);
+ 
+-    for (const vk::MemoryHeap& heap : memprops.memoryHeaps) {
++    for (uint32_t i = 0; i < memprops.memoryProperties.memoryHeapCount; i++) {
++        const vk::MemoryHeap& heap = memprops.memoryProperties.memoryHeaps[i];
+         if (heap.flags & vk::MemoryHeapFlagBits::eDeviceLocal) {
+             *total = heap.size;
+             *free = heap.size;
++            if (budget) {
++                const size_t limit = std::min<size_t>(budgetprops.heapBudget[i], heap.size);
++                *free = limit > budgetprops.heapUsage[i] ? limit - budgetprops.heapUsage[i] : 0;
++            }
+             break;
+         }
+     }

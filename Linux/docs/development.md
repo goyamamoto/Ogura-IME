@@ -35,14 +35,14 @@ packaging/build_models_deb.sh /var/tmp/ogura-build/stage-models /var/tmp/ogura-b
 
 llama.cpp は azooKey 版の決まった版を使います。通常の llama.cpp は genmai と zenz の語彙を読めません。
 
-公開するパッケージは、GitHub の上で作ります（`../.github/workflows/release.yml`）。Ubuntu 26.04 のコンテナの中で上と同じ手順を arm64 と amd64 のそれぞれで動かし、できたパッケージを新しいコンテナに入れて、ファイルの検査と 1 文の変換まで確かめます。モデルのパッケージは、リリース `linux-models-1` に置いたモデルから `tools/models/prepare_models.sh` で作ります。
+公開するパッケージは、GitHub の上で作ります（`../.github/workflows/release.yml`）。Ubuntu 26.04 のコンテナの中で上と同じ手順を arm64 と amd64 のそれぞれで動かし、できたパッケージを新しいコンテナに入れて、ファイルの検査と 1 文の変換まで確かめます。モデルのパッケージは、リリース `linux-models-2` に置いたモデルから `tools/models/prepare_models.sh` で作ります。
 
 ## 試験
 
 | コマンド | 内容 |
 | --- | --- |
 | `tools/vm/test_server.sh` | サーバの単体試験（通信の禁止、ソケットの権限、設定、ユーザ辞書、キーの読み替え、入力メソッドが離れたあとに終わること） |
-| `tools/vm/test_ibus.sh` | IBus のデーモンを立て、アプリとして打つ |
+| `tools/vm/test_ibus.sh` | IBus のデーモンを立て、アプリとして打つ。最後に、IBus の標準の候補窓（`ibus-ui-gtk3`）を試験用の Xvfb の上で動かし、縦書きの欄では列の左に、横書きの欄ではカーソルの下に出ることを確かめる |
 | `tools/vm/test_addon.sh` | fcitx5 の試験用の入力欄に打つ |
 | `tools/vm/desktop/run.sh <打つもの>...` | 画面のない GNOME を立て、GTK の入力欄に打って画面を写す |
 
@@ -74,6 +74,47 @@ Mac では、x86_64 のパッケージをコンテナ（Rosetta）で作り、�
 
 同じ 298 文の確定文は、297 文が arm64 と同じです（途中の表示まで同じなのは 282 文）。
 
+## Windows
+
+変換サーバ（`server`）は Windows 11 の ARM64 でもビルドできます。コードは Linux と同じもので、Linux にしかない部分（Unix ソケット、seccomp、プロセッサの選び方、データの場所）にだけ Windows の版があります。入力メソッドの側は、まだ公開していません（Windows 版のプレビューと一緒に公開します）。
+
+用意するもの:
+
+- Swift 6.4.3（Windows ARM64 版）と Visual Studio 2022 Build Tools（`VC.Tools.ARM64`、`Windows11SDK.22621`）
+- ONNX Runtime 1.23.2: Microsoft の GitHub のリリースにある `onnxruntime-win-arm64-1.23.2.zip`（sha256 `1cfe88b6435df3b5fb0e9f6bd7d6f5df1e887b6174de7f6e2a47bab956f3f168`）を展開したフォルダを、`OGURA_ORT_DIR` で指定します
+- Zenzai を入れるときは、azooKey の llama.cpp b4846 の `llama-b4846-bin-win-llvm-arm64.zip` を展開したフォルダを、`OGURA_LLAMA_DIR` で指定します（同じリリースの `win-msvc-arm64` は中身が x64 で、使えません）
+
+```bat
+set OGURA_ORT_DIR=C:\ogura\onnxruntime-win-arm64-1.23.2
+swift build
+swift test
+set OGURA_ZENZAI=1
+set OGURA_LLAMA_DIR=C:\ogura\llama-b4846-llvm-arm64
+swift build -c release --scratch-path .build-zenzai
+```
+
+- DLL は、できたプログラムと同じフォルダ（`.build\out\Products\<Debug か Release>-windows-aarch64`）に置きます。`onnxruntime.dll` と、Zenzai を入れたときは `llama.dll`、`ggml.dll`、`ggml-base.dll`、`ggml-cpu.dll` です。`onnxruntime.dll` を置かないと、Windows の `System32` にある別の版が読み込まれます。
+- サーバは `\\.\pipe\ogura-engine-<ユーザーの SID>` で待ち受けます。開けるのは同じユーザーとシステムだけで、つないできたプロセスのユーザーも確かめます。別の名前は `--pipe <名前>` か `OGURA_PIPE` で指定します（入力メソッドの DLL も `OGURA_PIPE` を読みます）。
+- 2 つめのサーバは、パイプの最初のインスタンスを作れないので、何もせずに終わります。
+- ふだんは入力メソッドの DLL が、パイプがないときにサーバを起動します。そのサーバにはコンソールがなく、標準出力も標準エラーもありません。サーバはそのとき、両方を `NUL` に向けます（Foundation の `FileHandle` は、ない標準エラーに書くと落ちるため）。コンソールやファイルが渡されたときは、そのまま書きます。
+- モデルと辞書は `OGURA_RESOURCES` か、プログラムの隣の `resources` から読みます。
+
+| 場所 | 内容 |
+| --- | --- |
+| `%LOCALAPPDATA%\Ogura\memory` | 学習データ |
+| `%APPDATA%\Ogura\settings.json` | 設定 |
+| `%APPDATA%\Ogura\dictionary.tsv` | ユーザ辞書 |
+
+アプリが伝える前後の文の改行（`\r\n`、`\r`）は、サーバが `\n` にしてから Core に渡します。
+
+まだないもの:
+
+- **ネットワークの制限**: Linux の seccomp に当たるものがありません。サーバは起動するときに、制限していないことを標準エラーに書きます。公開する試用版の前に必要です（AppContainer で動かすか、ファイアウォールの規則）。
+- **ストア アプリと整合性レベルの低いアプリ**: パイプを開けません。パイプの DACL に ALL APPLICATION PACKAGES を、パイプに低い必須ラベルを加える必要があります。
+- **GPU**: 試しません。モデルはプロセッサで動きます。`--gpu`（`OGURA_GPU=1`）は受け付けますが、GPU を確かめも登録もせず、標準エラーに `typing on the processor: the GPU is not tried on Windows` の 1 行を書いて、プロセッサで変換します（`--probe` は何も読み込まずに失敗の行を書きます）。Windows 向けの GPU 版の llama.cpp は配っていないので、断ってサーバを終えるより、変換が止まらない方を選んでいます。
+- **速いコアへの限定**: スレッドの数は速い種類のコアから決めますが、Linux のようにプロセスを決めたプロセッサに限ることはしません。
+- **サインアウトとシャットダウン**: 学習データを書いて終わるのは、コンソールで動いているとき（Ctrl+C、ウィンドウを閉じる、サインアウト、シャットダウン）です。確かめたのは Ctrl+C だけです。入力メソッドが起動したコンソールのないサーバは、終わりの知らせを受けません（隠しウィンドウが要ります）。学習データは、確定のあと打つのが 2 秒止まったときにも書くので、失うのはその間のものです。
+
 ## モデル
 
 配布する 2 つのモデルは、作者が公開しているものから Q8_0 で作ります。
@@ -82,7 +123,7 @@ Mac では、x86_64 のパッケージをコンテナ（Rosetta）で作り、�
 PYTHON=<tools/models/requirements.txt を入れた Python> tools/models/make_models.sh <元のファイルを置くフォルダ> <出力先>
 ```
 
-こうして作った 2 つのモデルと、下の手順で書き出した読みの判定機（`judge.onnx`）を、リリース `linux-models-1` に置いています。パッケージに入れるフォルダは `tools/models/prepare_models.sh` が作ります。リリースの 3 つのファイルを取ってきて SHA-256 を確かめ、リポジトリにある判定機のトークナイザと説明、ScriptModel、語の切れ目の表、補助辞書を足します。補助辞書は Mac 版と同じもので、先に `../Tools/build_supplement_dictionary.sh` で作っておきます。
+こうして作った 2 つのモデルと、下の手順で書き出した読みの判定機の 2 つのファイル（`judge.onnx` と、読み全体を選ぶための `whole.onnx`）を、リリース `linux-models-2` に置いています（`linux-models-1` は 1.1.4 までのもので、`whole.onnx` がありません。ほかの 3 つは同じファイルです）。パッケージに入れるフォルダは `tools/models/prepare_models.sh` が作ります。リリースの 4 つのファイルを取ってきて SHA-256 を確かめ、リポジトリにある判定機のトークナイザと説明、ScriptModel、語の切れ目の表、補助辞書を足します。補助辞書は Mac 版と同じもので、先に `../Tools/build_supplement_dictionary.sh` で作っておきます。
 
 ```sh
 tools/models/prepare_models.sh <リリースのファイルを置くフォルダ> build/models
@@ -126,9 +167,29 @@ Q5_K_M のまま CPU で動かすと、Mac の GPU とのずれは 0.065 にな�
 
 genmai は注意機構の値が半精度の範囲を超えるため、K/V キャッシュを単精度にしないと、エラーなしに誤った変換になります。変換エンジンは、CPU 専用のビルドと、Apple 以外のシステムでそうします。
 
-GPU（Vulkan）は、既定では使いません（`OGURA_GPU=1` で使います）。Vulkan の半精度の計算でも同じ桁あふれが起き、長い文で値が壊れるので、サーバは `GGML_VK_DISABLE_F16` で半精度を止めます。実際の GPU（NVIDIA の GeForce RTX、x86_64）では、941 文のうち 925 文の確定文が CPU と同じで、違う 16 文は 1〜6 文字の違いでした。ただし 1 打鍵の時間は CPU とほぼ変わらなかったので、既定は CPU のままです。
+GPU（Vulkan）は、既定では使いません。`--gpu`（または環境変数 `OGURA_GPU=1`）を付けると、サーバは起動するときに、別のプロセス（`--probe`）で GPU を確かめます（`server/Sources/OguraEngine/Startup.swift`）。
 
-読みの判定機は、Mac 版の Core ML と同じ重みから `tools/reading-judge` で ONNX に書き出したものです（`export_onnx_capital.py` のあと `halve_weights.py`）。出力は二つで、`score` は今までの比較に、`score_alone`（大文字一文字の頭）は大文字一文字か名前かを文脈で選ぶ比較に使います（Mac 版の `Ogura/Resources/ReadingJudge/README.md` を参照）。大文字一文字の頭は、それだけで一つのモデルです。Mac 版では別のファイル（`capital.mlmodelc`）で、Linux 版では同じ `judge.onnx` のもう一つの出力です。Mac 版の Core ML との差は、2,726 組の読みで平均 0.03 で、どちらの出力も読みの順位は 2,725 組で同じです（`compare_heads.py`）。`export_onnx_heads.py` は、この頭が判定機の上の 3 層だった以前の版の書き出しです。`first_head_only.py` は `score` だけのモデルを作ります。サーバは `score_alone` のないモデルでは、この比較をしません
+1. 本物の GPU があるか。ソフトウェアで描く Vulkan の機器（Mesa の llvmpipe など）は使いません。
+2. 固定の 3 文について、正しい書き方と誤った書き方の genmai の対数確率を、GPU と CPU で計算します。どれも有限で、差が 1.5 + 5 % の中に収まり、同じ書き方を選ぶことを確かめます。
+3. 長い文をそれぞれ一度計算したあとでもう一度計算して時間を比べ、GPU が CPU の 1.5 倍より速いことを確かめます。内蔵の GPU のように速くないものは使いません。
+
+答えは標準出力の 1 行（`ogura-probe <答え> <GPU の ms> <CPU の ms>`。答えは usable、no-real-gpu、wrong-values、slower）で返します。30 秒で終わらなければ止めて（SIGKILL）、timed-out とします。確かめの間に入力方式がサーバをもう一度起動しても、そのサーバは 1 つだけの鍵が取れないのですぐに終わります。
+
+通れば、llama.cpp の GPU のライブラリを登録し、打鍵の変換に使う言語モデル（genmai と、第二意見の zenz-v3.2-small）を、すべての層を GPU に置いて読みます（変換エンジンの `ZenzaiGraphics.everyLayer`）。GPU の空きにモデルが収まらないときは、そのモデルを CPU に置きます。通らなければ、`--gpu` のないときと同じく CPU だけで変換します。どちらにしたかは、サーバの標準エラーに 1 行出します（`ogura-cli --gpu devices` でも分かります）。確かめのぶん、`--gpu` のサーバは起動に数秒かかります。
+
+genmai の値は、半精度の上限 65,504 を超えます（2 層目の ffn_down が 1.2×10^5、残差が 1.36×10^5、K·Q が 3.7×10^6）。そのため、パッケージの llama.cpp の Vulkan は、半精度も、行列の専用回路（NV_cooperative_matrix2 と KHR_cooperative_matrix）も使わないように手を入れて作ります（`../Tools/patches/llama-cpp-vulkan-fp32.patch` を `tools/build_llama.sh` が当てます）。環境変数は使いません。
+
+- NV_cooperative_matrix2 は、半精度を止めても半精度で足し込みます。
+- 半精度だけを止めて KHR_cooperative_matrix を残すと、量子化した重みの掛け算に使う計算が作られず、落ちます。
+- 3 つとも止めると、RTX 5060 で値はすべて有限でした。
+
+1.1.4 の `--gpu` は、GPU を登録するだけで、モデルの層は 1 つも GPU に置いていませんでした（llama.cpp の既定）。それでも llama.cpp は、GPU を登録したプロセスでは、CPU に置いたモデルの 32 トークン以上の計算を GPU に回します。しかも `GGML_VK_DISABLE_F16` で半精度だけを止めていたので、NVIDIA の GPU では行列の専用回路が半精度で足し込み、値が壊れていたおそれがあります（RTX 5060 では、その設定でロジットがすべて NaN でした）。以前ここに書いた「941 文のうち 925 文の確定文が CPU と同じ」は、その設定での値なので、取り消します。
+
+GPU で打鍵を変換したときの速さと確定文は、まだ実際の GPU で測っていません。仮想マシン（Mesa の lavapipe しかない）では、`--gpu` は確かめで no-real-gpu となり、CPU で変換します。
+
+読みの判定機は、Mac 版の Core ML と同じ重みから `tools/reading-judge` で ONNX に書き出したものです（`export_onnx_capital.py` のあと `halve_weights.py`）。出力は二つで、`score` は今までの比較に、`score_alone`（大文字一文字の頭）は大文字一文字か名前かを文脈で選ぶ比較に使います（Mac 版の `Ogura/Resources/ReadingJudge/README.md` を参照）。大文字一文字の頭は、それだけで一つのモデルです。Mac 版では別のファイル（`capital.mlmodelc`）で、Linux 版では同じ `judge.onnx` のもう一つの出力です。Mac 版の Core ML との差は、2,726 組の読みで平均 0.03 で、どちらの出力も読みの順位は 2,725 組で同じです（`compare_heads.py`）。`export_onnx_heads.py` は、この頭が判定機の上の 3 層だった以前の版の書き出しです。`first_head_only.py` は `score` だけのモデルを作ります。サーバは `score_alone` のないモデルでは、この比較をしません。
+
+1.1.5 の「読み全体からの選択」（Core の `SegmentsManager.readingClearlyBetter`）に使う読み全体のモデルは、`export_onnx_whole.py` のあと `halve_weights.py` で書き出した `whole.onnx` です。出力は `score` 一つで、Mac 版の `whole.mlmodelc` と同じ重み（半精度に丸めたもの）から作ります。Mac 版と同じく別のファイルにしたのは、ONNX Runtime が、求めた出力にかかわらずファイルの中のモデルをすべて計算するためです（`judge.onnx` に入れると、ほかの比較のたびにこのモデルも動きます。今の `judge.onnx` でも、`score` を求めるたびに大文字一文字の頭も計算しています）。Mac 版の記録にある読み 5,560 個と、それぞれの後ろに「…」をつけたもの（打っている途中の読みとして尋ねる形）の 11,120 個で、PyTorch のモデルとの差は平均 0.004、Mac 版の Core ML との差は平均 0.022（最大 0.18）、同じキーの読みのうち一番を選ぶのは 1,872 組のうち 1,871 組で Core ML と同じです（`compare_whole.py`。点の幅は −18〜18）。サーバは `whole.onnx` がなければ、読み全体からの選択をしません。
 
 ## 速さ
 
@@ -144,5 +205,12 @@ GPU（Vulkan）は、既定では使いません（`OGURA_GPU=1` で使います
 | 丸めなし | 64 ms | 55 ms |
 
 読み込んだ直後の 1 打鍵目は、Q8_0 で約 300 ms、丸めなしで約 490 ms です。
+
+1.1.5 の読み全体からの選択は、打鍵のたびにいくつかの読みを Zenzai と判定機で採点するので、CPU では 1 打鍵が少し長くなります。同じ仮想マシンで 3 つの文を 3 回ずつ、`whole.onnx` のあるモデルとないモデルで交互に測ると（`ogura-cli --cpu --wait times`、1 回 156 打鍵。プロセスごとの 1 打鍵目の約 220 ms は除く）、次のとおりです。
+
+| | 平均 | 95 パーセンタイル | 最大 | 100 ms を超える打鍵 |
+| --- | --- | --- | --- | --- |
+| 読み全体からの選択あり（`whole.onnx` あり、配布するもの） | 39 ms | 120 ms | 145 ms | 10.2 % |
+| なし（`whole.onnx` なし） | 33 ms | 100 ms | 151 ms | 5.7 % |
 
 サーバは、速いコアを 1 つ残して最大 6 スレッドでモデルを動かし、使うプロセッサもその数＋1 個に限ります。コアのないスレッドが 1 本あるだけで、ほかのスレッドもそれを待つためです。

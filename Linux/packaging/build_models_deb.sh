@@ -19,8 +19,8 @@ root=$stage/ogura-models
 install -d "$root/DEBIAN" "$root/usr/share/ogura" "$root/usr/share/doc/ogura-models" "$out"
 (cd "$models" && find -L . -type f ! -name .gitignore -exec install -D -m 644 {} "$root/usr/share/ogura/{}" \;)
 install -m 644 "$source/packaging/copyright-models" "$root/usr/share/doc/ogura-models/copyright"
-for needed in ggml-model-Q5_K_M.gguf genmai/ggml-model-Q5_K_M.gguf ScriptModel/tagger.bin ScriptModel/capital_names.tsv \
-  ReadingJudge/judge.onnx Dictionary/supplement/supplement.louds WordCuts/phrases.tsv; do
+for needed in ggml-model-Q5_K_M.gguf genmai/ggml-model-Q5_K_M.gguf ScriptModel/tagger.bin ScriptModel/capital_names.tsv ScriptModel/common_words.tsv \
+  ReadingJudge/judge.onnx ReadingJudge/whole.onnx Dictionary/supplement/supplement.louds WordCuts/phrases.tsv; do
   test -s "$root/usr/share/ogura/$needed"
 done
 cat > "$root/DEBIAN/control" <<CONTROL

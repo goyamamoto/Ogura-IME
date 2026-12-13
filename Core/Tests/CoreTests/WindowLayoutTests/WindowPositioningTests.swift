@@ -123,7 +123,7 @@ private var screen: WindowPositioning.Rect {
 // With a secondary display left of the main one (negative origin.x) and an anchor at
 // negative coordinates, frameRightOfAnchor must not break and must stay inside the
 // secondary display. Regression test for placing the prediction window
-// (positionPredictionWindowRightOfCandidateWindow).
+// (positionPredictionWindowNextToCandidateWindow).
 @Test func testFrameRightOfAnchorOnSecondaryScreenWithNegativeOrigin() async throws {
     let currentFrame = WindowPositioning.Rect(
         origin: .init(x: 0, y: 0),

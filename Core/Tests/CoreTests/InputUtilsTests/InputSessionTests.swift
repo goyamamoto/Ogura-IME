@@ -1352,6 +1352,40 @@ struct InputSessionTests {
         #expect(macSession.inputState == .none)
     }
 
+    @Test("最後の n は、F6〜F8 でも Space と同じに「ん」になる。F10 では打ったままの n")
+    func functionKeysEndTheTrailingN() {
+        let f6 = KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 97)
+        let f7 = KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 98)
+        let f8 = KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 100)
+        let f10 = KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 109)
+        for (keys, key, shown) in [
+            ("pasokon", f7, "パソコン"), ("pasokon", f6, "ぱそこん"), ("pasokon", f8, "ﾊﾟｿｺﾝ"), ("pasokon", f10, "pasokon"),
+            ("pasokonn", f7, "パソコン"), ("kantan", f7, "カンタン"), ("tenki", f7, "テンキ")
+        ] {
+            let (session, host) = self.makeSession(liveConversion: true)
+            self.type(keys, into: session)
+            #expect(session.handle(key))
+            #expect(host.markedText == shown, "\(keys)")
+            #expect(session.handle(self.enter))
+            #expect(host.inserted == [shown], "\(keys)")
+        }
+        // Pressed again, the last character changes back, as in MS-IME
+        let (again, againHost) = self.makeSession(liveConversion: true)
+        self.type("pasokon", into: again)
+        #expect(again.handle(f7))
+        #expect(again.handle(f7))
+        #expect(againHost.markedText == "パソコん")
+        // Ctrl+I, and F7 in the macOS key style, commit at once
+        let (control, controlHost) = self.makeSession(keyBindingStyle: .msIME)
+        self.type("pasokon", into: control)
+        #expect(control.handle(KeyEventCore(modifierFlags: [.control], characters: "\t", charactersIgnoringModifiers: "i", keyCode: 34)))
+        #expect(controlHost.markedText == "パソコン")
+        let (mac, macHost) = self.makeSession(keyBindingStyle: .macOS, liveConversion: true)
+        self.type("pasokon", into: mac)
+        #expect(mac.handle(f7))
+        #expect(macHost.inserted == ["パソコン"])
+    }
+
     @Test("文節に F7 を押すとその文節だけカタカナになり、→ で次の文節へ移れて、Enter でまとめて確定する")
     func functionKeyChangesOnlyTheClause() {
         let f7 = KeyEventCore(modifierFlags: [], characters: nil, charactersIgnoringModifiers: nil, keyCode: 98)

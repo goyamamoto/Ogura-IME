@@ -146,3 +146,73 @@ public enum WindowPositioning {
         return origin
     }
 }
+
+extension WindowPositioning {
+    /// The frame of a candidate window for vertical text, placed against `anchorRect` (screen coordinates, y going
+    /// up), the text the candidates are for: the line rectangle the client reports with its attributes at the clause's
+    /// start (`attributes(forCharacterIndex:lineHeightRectangle:)`). The window goes to the left of the anchor, its
+    /// right edge `gap` from the anchor's left edge and its top level with the anchor's top, as the system's Japanese
+    /// input method places its vertical window; when the screen has no room on the left, it goes to the right of the
+    /// anchor. Then it is kept inside the screen: vertically first (top edge, then bottom edge, as
+    /// `candidateWindowFrame` does), horizontally as a last resort.
+    public static func verticalCandidateWindowFrame(
+        anchorRect: Rect,
+        size: Size,
+        screenRect: Rect,
+        gap: Double = 2
+    ) -> Rect {
+        var frame = Rect(
+            origin: Point(x: anchorRect.minX - gap - size.width, y: anchorRect.maxY - size.height),
+            size: size
+        )
+        if frame.minX < screenRect.minX {
+            frame.origin.x = anchorRect.maxX + gap
+        }
+
+        // Vertical clamping. First fit the top edge inside screenRect.
+        // If the window cannot fit (it is taller than screenRect), align it to minY in the end.
+        if frame.maxY > screenRect.maxY {
+            frame.origin.y = screenRect.maxY - frame.height
+        }
+        if frame.minY < screenRect.minY {
+            frame.origin.y = screenRect.minY
+        }
+
+        // Horizontal clamping, for a window that fits on neither side of the column.
+        if frame.maxX > screenRect.maxX {
+            frame.origin.x = screenRect.maxX - frame.width
+        }
+        if frame.minX < screenRect.minX {
+            frame.origin.x = screenRect.minX
+        }
+        return frame
+    }
+
+    /// The vertical counterpart of `frameRightOfAnchor`: a window placed left of `anchorFrame` with their tops level
+    /// (vertical lists read from the top), then kept inside the screen. Used for the prediction window next to a
+    /// vertical candidate window, which reads right to left.
+    public static func frameLeftOfAnchor(
+        currentFrame: Rect,
+        anchorFrame: Rect,
+        screenRect: Rect,
+        gap: Double = 8
+    ) -> Rect {
+        var frame = currentFrame
+        frame.origin.x = anchorFrame.minX - gap - frame.width
+        frame.origin.y = anchorFrame.maxY - frame.height
+
+        if frame.minX < screenRect.minX {
+            frame.origin.x = screenRect.minX
+        } else if frame.maxX > screenRect.maxX {
+            frame.origin.x = screenRect.maxX - frame.width
+        }
+
+        if frame.maxY > screenRect.maxY {
+            frame.origin.y = screenRect.maxY - frame.height
+        } else if frame.minY < screenRect.minY {
+            frame.origin.y = screenRect.minY
+        }
+
+        return frame
+    }
+}

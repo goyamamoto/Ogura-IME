@@ -12,12 +12,18 @@ class CandidatesViewController: BaseCandidateViewController {
     private var showedRows: ClosedRange = 0...8
     var showCandidateIndex = false
 
-    override func updateCandidatePresentations(_ candidates: [CandidatePresentation], selectionIndex: Int?, lineRect: CGRect) {
+    override func updateCandidatePresentations(
+        _ candidates: [CandidatePresentation],
+        selectionIndex: Int?,
+        lineRect: CGRect,
+        isVertical: Bool = false
+    ) {
         self.showedRows = selectionIndex == nil ? 0...8 : self.showedRows
         super.updateCandidatePresentations(
             candidates,
             selectionIndex: selectionIndex,
-            lineRect: lineRect
+            lineRect: lineRect,
+            isVertical: isVertical
         )
     }
 
@@ -41,7 +47,7 @@ class CandidatesViewController: BaseCandidateViewController {
         // The rows the number keys choose (see `getNumberCandidate`) have their numbers; the others leave the column
         // empty, so the text of all rows starts at the same place
         cell.showNumberColumn(self.showCandidateIndex)
-        cell.numberTextField.stringValue = self.showedRows.contains(row) ? "\(row - self.showedRows.lowerBound + 1)" : ""
+        cell.numberTextField.stringValue = self.numberLabel(forRow: row)
         if let annotationText {
             cell.showCandidateAnnotationTextField(true)
             cell.candidateAnnotationTextField.stringValue = annotationText
@@ -50,6 +56,30 @@ class CandidatesViewController: BaseCandidateViewController {
             cell.candidateAnnotationTextField.stringValue = ""
         }
         cell.applyColors(selected: row == self.currentSelectedRow)
+    }
+
+    /// The number a row's candidate is chosen with, or nothing for a row outside the page the number keys choose from
+    private func numberLabel(forRow row: Int) -> String {
+        self.showedRows.contains(row) ? "\(row - self.showedRows.lowerBound + 1)" : ""
+    }
+
+    /// The page the number keys choose from (the rows the horizontal list shows), within the candidates there are
+    override var verticalRowRange: Range<Int> {
+        let count = self.candidates.count
+        let page = max(self.showedRows.lowerBound, 0)..<min(self.showedRows.upperBound + 1, count)
+        if !page.isEmpty {
+            return page
+        }
+        // A page past the end of a list that became shorter: its last rows, as the table shows when scrolled down
+        return max(count - 9, 0)..<count
+    }
+
+    override var showsVerticalLabels: Bool {
+        self.showCandidateIndex
+    }
+
+    override func verticalLabel(forRow row: Int) -> VerticalCandidateEntry.Label? {
+        .number(self.numberLabel(forRow: row))
     }
 
     func getNumberCandidate(num: Int) -> Int {
@@ -88,12 +118,28 @@ class PredictionCandidatesViewController: BaseCandidateViewController {
         min(3, self.tableView.numberOfRows)
     }
 
+    // In vertical text the arrow goes at the top of each column, upright like a key's mark
+    override var showsVerticalLabels: Bool {
+        true
+    }
+
+    override func verticalLabel(forRow row: Int) -> VerticalCandidateEntry.Label? {
+        self.prefixSymbol.map { .symbol($0) }
+    }
+
+    private var prefixSymbol: NSImage? {
+        guard let symbol = NSImage(systemSymbolName: self.prefixSymbolName, accessibilityDescription: nil) else {
+            return nil
+        }
+        return symbol.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: self.prefixFontSize, weight: .regular)) ?? symbol
+    }
+
     override internal func configureCellView(_ cell: CandidateTableCellView, forRow row: Int) {
         let candidateText = candidates[row].candidate.text
         let attributedString = NSMutableAttributedString()
 
         let isSelected = currentSelectedRow == row
-        let candidateColor = isSelected ? NSColor.alternateSelectedControlTextColor : NSColor.labelColor
+        let candidateColor = isSelected ? CandidateWindowStyle.selectedTextColor : CandidateWindowStyle.textColor
 
         if let symbol = NSImage(systemSymbolName: prefixSymbolName, accessibilityDescription: nil) {
             let config = NSImage.SymbolConfiguration(pointSize: prefixFontSize, weight: .regular)

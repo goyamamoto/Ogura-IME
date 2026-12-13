@@ -1,3 +1,5 @@
+// The process's limits are Linux's (seccomp, the processors' affinity): Windows has none of its own yet
+#if os(Linux)
 import Foundation
 import Glibc
 import LinuxSupport
@@ -67,3 +69,4 @@ struct ProcessTests {
         }
     }
 }
+#endif

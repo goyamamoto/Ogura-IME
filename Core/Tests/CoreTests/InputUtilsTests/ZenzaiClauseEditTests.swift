@@ -415,7 +415,7 @@ func clauseEndsAfterKanaThatShareKeysWithTheNext() {
         #expect(session.handle(key))
         shown.append(host.focused + "|" + host.rest.prefix(2))
     }
-    #expect(shown == ["ピ|んす", "ピン|する", "ピンす|るの"], "\(shown)")
+    #expect(shown == ["ピ|ンす", "ピン|する", "ピンす|るの"], "\(shown)")
 
     // っ likewise (the first d of ddo)
     let (paddo, paddoHost) = makeSession(learned: true)
@@ -427,7 +427,7 @@ func clauseEndsAfterKanaThatShareKeysWithTheNext() {
         rests.append(paddoHost.rest)
     }
     // The clause takes one more character each time, っ too
-    #expect(rests.prefix(4).map { String($0.prefix(4)) } == ["いぱっど", "ぱっど新", "っど新聞", "ど新聞を"], "\(rests)")
+    #expect(rests.prefix(4).map { String($0.prefix(4)) } == ["いぱっど", "パッド新", "ッド新聞", "ド新聞を"], "\(rests)")
 
     // The keys of きょ make one kana: the clause does not end between き and ょ, which would read きおう
     let (kyou, kyouHost) = makeSession(learned: true)
@@ -457,7 +457,7 @@ func lettersClauseMovesByKeys() {
         #expect(session.handle(key))
         shown.append(host.focused + "|" + host.rest)
     }
-    #expect(shown == ["pi|んするのがいいでしょう。", "pin|するのがいいでしょう。", "pins|うるのがいいでしょう。"], "\(shown)")
+    #expect(shown == ["pi|ンするのがいいでしょう。", "pin|するのがいいでしょう。", "pins|うるのがいいでしょう。"], "\(shown)")
     // To the end of the input, still in letters
     for _ in 0 ..< 30 where !host.rest.isEmpty {
         #expect(session.handle(extend))
@@ -505,7 +505,7 @@ func lettersCandidateMovesByKeys() {
             #expect(session.handle(key))
             shown.append(host.focused + "|" + host.rest)
         }
-        #expect(shown == ["pin|するのがいいでしょう。", "pi|んするのがいいでしょう。", "pin|するのがいいでしょう。"], "\(shown)")
+        #expect(shown == ["pin|するのがいいでしょう。", "pi|ンするのがいいでしょう。", "pin|するのがいいでしょう。"], "\(shown)")
         #expect(session.handle(enter))
         #expect(host.inserted.joined() == "こうやってpinするのがいいでしょう。", "\(host.inserted)")
     }
@@ -545,4 +545,40 @@ func lastClauseListsTheConversionsOfItsReading() {
     // come from the converter's own candidates for the clause's reading
     #expect(texts.first == host.focused, "\(texts)")
     #expect(texts.contains(host.focused.replacingOccurrences(of: "使用", with: "試用")), "\(texts)")
+}
+
+@MainActor
+@Test("文節の終わりだけが違う変換は、終わりを戻せば元の変換に戻る: どの文節も 1 文字縮めて戻すと、Space のときの文のまま", .enabled(if: hasZenzaiWeights), arguments: [
+    "guntominkannnokyouyoukuukoudearu.",
+    "ukiyosoushinosakkatoshiteshirareru.",
+    "ushinowarabichuudoku,sukisametoniumunotouyaku,zuimakuennnadodemitomerareru.",
+    "nihongodekakaretabunshouwouchimasu."
+])
+func clauseGivenItsLengthBackShowsWhatItShowed(_ keys: String) {
+    func key(_ code: UInt16, _ modifiers: KeyEventCore.ModifierFlag = []) -> KeyEventCore {
+        KeyEventCore(modifierFlags: modifiers, characters: nil, charactersIgnoringModifiers: nil, keyCode: code)
+    }
+    let (session, host) = makeSession(learned: true)
+    type(keys, into: session)
+    #expect(session.handle(KeyEventCore(modifierFlags: [], characters: " ", charactersIgnoringModifiers: " ", keyCode: 49)))
+    let converted = host.markedText
+    var shortened = 0
+    for _ in 0 ..< 30 {
+        let before = host.before + "|" + host.focused + "|" + host.rest
+        #expect(session.handle(key(123, [.shift])))
+        // A clause of one character cannot be shorter
+        if host.before + "|" + host.focused + "|" + host.rest != before {
+            shortened += 1
+            #expect(session.handle(key(124, [.shift])))
+            #expect(host.before + "|" + host.focused + "|" + host.rest == before)
+        }
+        guard !host.rest.isEmpty else {
+            break
+        }
+        #expect(session.handle(key(124)))
+        #expect(host.markedText == converted)
+    }
+    #expect(shortened > 1)
+    #expect(session.handle(KeyEventCore(modifierFlags: [], characters: "\r", charactersIgnoringModifiers: "\r", keyCode: 0x24)))
+    #expect(host.inserted == [converted])
 }

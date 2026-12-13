@@ -42,7 +42,14 @@ public enum KeyMeaning: Equatable {
 }
 
 public enum KeyTranslation {
-    public static func meaning(of key: LinuxKey) -> KeyMeaning {
+    /// What `key` means, with 変換 and 無変換 as `henkanKeys` sets them: with `switchMode` they are the かな and 英数 keys
+    /// themselves (Lang1, Lang2), whatever state the input is in
+    public static func meaning(of key: LinuxKey, henkanKeys: Settings.HenkanKeys = .convert) -> KeyMeaning {
+        if henkanKeys == .switchMode, let alias = Self.modeSwitchingAlias[key.symbol] {
+            var aliased = key
+            aliased.symbol = alias
+            return Self.meaning(of: aliased)
+        }
         if key.modifiers & (LinuxKey.Modifier.alt | LinuxKey.Modifier.super) != 0 {
             // Menus and the desktop's own keys (on the Mac, Option makes characters; on Linux Alt opens menus)
             return .notForInput
@@ -98,6 +105,9 @@ public enum KeyTranslation {
         default: return nil
         }
     }
+
+    /// 変換 and 無変換 when they switch the mode: Hangul (Lang1, かな) and Hangul_Hanja (Lang2, 英数)
+    private static let modeSwitchingAlias: [UInt32: UInt32] = [0xFF23: 0xFF31, 0xFF22: 0xFF34]
 
     /// Any key that Core takes by its character: the number of a key it gives no meaning of its own
     private static let letterKeyCode: UInt16 = 0

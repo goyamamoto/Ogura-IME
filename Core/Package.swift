@@ -87,10 +87,17 @@ var dependencies: [Package.Dependency] = [
     // lookups; calling a conversion off while it runs (ZenzaiMode.Cancellation), for the thorough conversion made in
     // the background; learning not saved yet found while typing a character at a time (a word chosen counts in
     // the next sentence, not only once the learning is saved); an evaluation that computes only what it does not
-    // share with the last one; outside of Apple's systems, a single-precision K/V cache with the Zenzai trait; and
+    // share with the last one; outside of Apple's systems, a single-precision K/V cache with the Zenzai trait;
     // the dictionaries of a lookup visited in a set order, and the retry after the model's correction with the
-    // best-valued draft (the same keys convert the same way in every run)
-    .package(url: "https://github.com/goyamamoto/AzooKeyKanaKanjiConverter", revision: "a3961c8956a41d9cfb1f3cabdd869747393bba9e", traits: kanaKanjiConverterTraits)
+    // best-valued draft (the same keys convert the same way in every run); a clause end as a condition of the search
+    // (endsClauseAtCursor), with the words of the sentence decided before the input (precedingWords), so that Zenzai
+    // always judges the whole sentence; what the model writes for a reading and how likely it finds that text
+    // (zenzaiWritten), for the choice among whole readings once typing has stopped; and the entries of the bundled and
+    // supplementary dictionaries with exactly a reading (bundledDictionaryEntries), for telling a Japanese proper noun
+    // typed in romaji (SegmentsManager.readsAsJapaneseProperNoun); on Linux, every layer of a model on the GPU when
+    // asked (ZenzaiGraphics.everyLayer), for the --gpu of Ogura for Linux (Windows builds without it); one budget for
+    // each word the user taught, however many tokens it is cut into (LearnedWordBudgets)
+    .package(url: "https://github.com/goyamamoto/AzooKeyKanaKanjiConverter", revision: "0463d7a4e093d3104a27f6f8a08acc664dac22d9", traits: kanaKanjiConverterTraits)
 ]
 #if os(macOS)
 dependencies += [

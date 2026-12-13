@@ -47,14 +47,19 @@ public final class Input: InputSessionHost {
     /// A key. `handled` false: the key is the app's, after the commits
     public func handle(_ key: LinuxKey, surrounding: Surrounding?) -> Reply {
         if self.session.inputState == .none {
+            #if os(Windows)
+            // Windows apps end their lines with \r\n (some with \r alone), Core splits the text on \n
+            self.surrounding = surrounding.map(Self.unifyingLineEnds)
+            #else
             self.surrounding = surrounding
+            #endif
         }
         self.engine.postponeLearningDataCommit()
         if self.session.inputState == .none {
             self.engine.refreshDictionary()
         }
         let reply = self.replying {
-            switch KeyTranslation.meaning(of: key) {
+            switch KeyTranslation.meaning(of: key, henkanKeys: self.engine.henkanKeys) {
             case .notForInput:
                 return false
             case .henkan:
@@ -80,6 +85,26 @@ public final class Input: InputSessionHost {
             self.engine.scheduleLearningDataCommit()
         }
         return reply
+    }
+
+    /// The text with every line ending as \n: \r\n, and \r alone, as \n
+    static func unifyingLineEnds(_ surrounding: Surrounding) -> Surrounding {
+        Surrounding(left: Self.unifyingLineEnds(surrounding.left), right: Self.unifyingLineEnds(surrounding.right))
+    }
+
+    static func unifyingLineEnds(_ text: String) -> String {
+        // By scalars: \r\n is one Character in Swift
+        var unified = String.UnicodeScalarView()
+        var afterReturn = false
+        for scalar in text.unicodeScalars {
+            if scalar == "\r" {
+                unified.append("\n")
+            } else if scalar != "\n" || !afterReturn {
+                unified.append(scalar)
+            }
+            afterReturn = scalar == "\r"
+        }
+        return String(unified)
     }
 
     /// Puts what is shown into the app

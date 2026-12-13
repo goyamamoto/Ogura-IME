@@ -59,6 +59,49 @@ enum StandardRomaji {
         return margin == -.infinity ? Self.standardMargin : margin
     }
 
+    /// What each spelling the input table reads says against Japanese: 1 when nobody types Japanese so though its kana has
+    /// a spelling people do use (ca, with ka there for か), else 0 (who, the only way to ウォ in a few keys)
+    private static let unusual: [String: Int] = {
+        let usual = Set(RomajiSpellings.all.filter { $0.kind == .standard }.map(\.kana))
+        return Dictionary(
+            RomajiSpellings.all.map { ($0.spelling, $0.kind == .table && usual.contains($0.kana) ? 1 : 0) }, uniquingKeysWith: { min($0, $1) }
+        )
+    }()
+    private static let longestRead = Self.unusual.keys.map(\.count).max() ?? 0
+
+    /// How many spellings nobody types Japanese with (see `unusual`) it takes to read `word`, in lower-case letters, as
+    /// kana: the fewest over the ways to spell it. With `unfinished`, the last syllable may lack letters still to come
+    static func unusualSpellings(in word: some Sequence<Character>, unfinished: Bool) -> Int {
+        let letters = Array(word)
+        var reached = [Int?](repeating: nil, count: letters.count + 1)
+        reached[0] = 0
+        func reach(_ index: Int, with count: Int) {
+            reached[index] = min(reached[index] ?? .max, count)
+        }
+        for start in letters.indices {
+            guard let count = reached[start] else {
+                continue
+            }
+            if letters[start] == "-" {
+                reach(start + 1, with: count)
+                continue
+            }
+            for length in 1 ... max(1, min(Self.longestRead, letters.count - start)) {
+                if let unusual = Self.unusual[String(letters[start ..< start + length])] {
+                    reach(start + length, with: count + unusual)
+                }
+            }
+            for end in Self.nOrSmallTsu(letters, at: start) {
+                reach(end, with: count)
+            }
+            let rest = String(letters[start...])
+            if unfinished, Self.unusual.keys.contains(where: { $0.count > rest.count && $0.hasPrefix(rest) }) {
+                reach(letters.count, with: count)
+            }
+        }
+        return reached[letters.count] ?? 0
+    }
+
     /// Where ん or っ typed at `start` of `letters` ends: ん written n (before a consonant or at the end) or nn, っ written
     /// by doubling the consonant after it (the syllable after it must start with the next letter: kk, tch, cch)
     private static func nOrSmallTsu(_ letters: [Character], at start: Int) -> [Int] {

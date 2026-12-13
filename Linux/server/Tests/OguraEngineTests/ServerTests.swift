@@ -1,15 +1,87 @@
 @testable import Core
 import Foundation
+#if os(Windows)
+import WinSDK
+#else
 import Glibc
+#endif
 import LinuxSupport
 @testable import OguraEngine
 import Testing
 
-/// A front end: one connection, its requests answered one by one
+/// A front end: one connection (on Windows an instance of the pipe), its requests answered one by one
 private final class Client: @unchecked Sendable {
-    private let descriptor: Int32
     private var reader = MessageReader()
     private var count = 0
+
+    #if os(Windows)
+    private let pipe: HANDLE
+    private let event: HANDLE
+
+    init?(path: String) {
+        let opened = path.withCString(encodedAs: UTF16.self) {
+            CreateFileW($0, DWORD(GENERIC_READ) | DWORD(GENERIC_WRITE), 0, nil, DWORD(OPEN_EXISTING), DWORD(FILE_FLAG_OVERLAPPED), nil)
+        }
+        guard let opened, opened != INVALID_HANDLE_VALUE else {
+            return nil
+        }
+        guard let event = CreateEventW(nil, true, false, nil) else {
+            CloseHandle(opened)
+            return nil
+        }
+        self.pipe = opened
+        self.event = event
+    }
+
+    deinit {
+        CloseHandle(self.pipe)
+        CloseHandle(self.event)
+    }
+
+    /// One overlapped read or write, waited for 10 seconds at most. Nil when it failed, or did not end in time
+    private func transfer(write: Bool, _ pointer: UnsafeMutableRawPointer, _ count: Int) -> Int? {
+        let overlapped = UnsafeMutablePointer<OVERLAPPED>.allocate(capacity: 1)
+        overlapped.initialize(to: OVERLAPPED())
+        overlapped.pointee.hEvent = self.event
+        defer {
+            overlapped.deallocate()
+        }
+        let done = write ? WriteFile(self.pipe, pointer, DWORD(count), nil, overlapped) : ReadFile(self.pipe, pointer, DWORD(count), nil, overlapped)
+        if !done, GetLastError() != DWORD(ERROR_IO_PENDING) {
+            return nil
+        }
+        var transferred: DWORD = 0
+        if !done, WaitForSingleObject(self.event, 10_000) != 0 {
+            CancelIoEx(self.pipe, overlapped)
+            _ = GetOverlappedResult(self.pipe, overlapped, &transferred, true)
+            return nil
+        }
+        guard GetOverlappedResult(self.pipe, overlapped, &transferred, false) else {
+            return nil
+        }
+        return Int(transferred)
+    }
+
+    private func sendAll(_ bytes: [UInt8]) -> Bool {
+        var bytes = bytes
+        var sent = 0
+        while sent < bytes.count {
+            let offset = sent
+            guard let count = bytes.withUnsafeMutableBytes({ self.transfer(write: true, $0.baseAddress! + offset, $0.count - offset) }), count > 0 else {
+                return false
+            }
+            sent += count
+        }
+        return true
+    }
+
+    /// The bytes that came, nil when the server ended the connection
+    private func receiveSome(_ bytes: inout [UInt8]) -> Int? {
+        let count = bytes.count
+        return bytes.withUnsafeMutableBytes { self.transfer(write: false, $0.baseAddress!, count) }
+    }
+    #else
+    private let descriptor: Int32
 
     init?(path: String) {
         self.descriptor = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
@@ -30,6 +102,17 @@ private final class Client: @unchecked Sendable {
     deinit {
         close(self.descriptor)
     }
+
+    private func sendAll(_ bytes: [UInt8]) -> Bool {
+        send(self.descriptor, bytes, bytes.count, Int32(MSG_NOSIGNAL)) == bytes.count
+    }
+
+    /// The bytes that came, nil when the server ended the connection
+    private func receiveSome(_ bytes: inout [UInt8]) -> Int? {
+        let count = read(self.descriptor, &bytes, bytes.count)
+        return count > 0 ? count : nil
+    }
+    #endif
 
     /// The answer, the updates before it left out. Nil when the server ended the connection
     func ask(_ kind: Request.Kind, context: String? = nil, _ fill: @Sendable (inout Request) -> Void = { _ in }) async -> Reply? {
@@ -54,7 +137,7 @@ private final class Client: @unchecked Sendable {
 
     private func exchange(_ message: Data, answerTo id: Int) -> Reply? {
         let frame = MessageReader.frame(message)
-        guard send(self.descriptor, frame, frame.count, Int32(MSG_NOSIGNAL)) == frame.count else {
+        guard self.sendAll(frame) else {
             return nil
         }
         return self.receive { $0.id == id || $0.id == nil && $0.error != nil }
@@ -62,7 +145,7 @@ private final class Client: @unchecked Sendable {
 
     func sendRaw(_ bytes: [UInt8]) async -> Reply? {
         await Task.detached {
-            _ = send(self.descriptor, bytes, bytes.count, Int32(MSG_NOSIGNAL))
+            _ = self.sendAll(bytes)
             return self.receive { _ in true }
         }.value
     }
@@ -75,8 +158,7 @@ private final class Client: @unchecked Sendable {
                     return reply
                 }
             }
-            let count = read(self.descriptor, &bytes, bytes.count)
-            guard count > 0 else {
+            guard let count = self.receiveSome(&bytes), count > 0 else {
                 return nil
             }
             self.reader.append(bytes.prefix(count))
@@ -93,7 +175,12 @@ private struct Place {
     init(idleTime: TimeInterval = Server.defaultIdleTime) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ogura-server-test-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        #if os(Windows)
+        // A pipe of its own
+        self.path = #"\\.\pipe\ogura-server-test-"# + UUID().uuidString
+        #else
         self.path = folder.appendingPathComponent("run/engine.sock").path
+        #endif
         var options = Engine.Options(resources: folder, memory: folder.appendingPathComponent("memory", isDirectory: true))
         options.usesZenzai = false
         self.server = Server(engine: Engine(options: options), path: self.path, idleTime: idleTime)
@@ -128,6 +215,7 @@ private final class Idleness {
 @Suite("サーバと入力方式のやり取り", .serialized)
 @MainActor
 struct ServerTests {
+    #if os(Linux)
     @Test("ソケットもそのフォルダも、持ち主しか開けない")
     func socketIsPrivate() throws {
         let place = try Place()
@@ -146,6 +234,31 @@ struct ServerTests {
         #expect(ogura_peer_user(pair[0]) == Int64(getuid()))
         pair.forEach { close($0) }
     }
+    #endif
+
+    #if os(Windows)
+    @Test("パイプを開けるのは、同じユーザーとシステムだけ")
+    func pipeIsPrivate() throws {
+        let place = try Place()
+        let sid = try #require(Listener.userSID())
+        // What the pipe's access rules say, read from a client's end
+        let opened = place.path.withCString(encodedAs: UTF16.self) {
+            CreateFileW($0, DWORD(GENERIC_READ) | DWORD(READ_CONTROL), 0, nil, DWORD(OPEN_EXISTING), 0, nil)
+        }
+        let pipe = try #require(opened.flatMap { $0 == INVALID_HANDLE_VALUE ? nil : $0 })
+        defer { CloseHandle(pipe) }
+        var descriptor: PSECURITY_DESCRIPTOR?
+        try #require(GetSecurityInfo(pipe, SE_KERNEL_OBJECT, SECURITY_INFORMATION(DACL_SECURITY_INFORMATION), nil, nil, nil, nil, &descriptor) == 0)
+        defer { LocalFree(descriptor) }
+        var text: LPWSTR?
+        try #require(ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, DWORD(SDDL_REVISION_1), SECURITY_INFORMATION(DACL_SECURITY_INFORMATION), &text, nil))
+        defer { LocalFree(text) }
+        let rules = String(decodingCString: try #require(text), as: UTF16.self)
+        // Generic access as Windows keeps it for a file: FA
+        #expect(rules == "D:P(A;;FA;;;\(sid))(A;;FA;;;SY)")
+        place.server.stop()
+    }
+    #endif
 
     @Test("同じ場所に 2 つめのサーバは立たない")
     func onlyOneServer() throws {
@@ -154,8 +267,40 @@ struct ServerTests {
         #expect(throws: Server.Failure.self) {
             try second.start()
         }
+        #if os(Windows)
+        // The first instance of the pipe is refused while the server has one
+        do {
+            try second.start()
+        } catch Server.Failure.alreadyRunning {
+        } catch {
+            Issue.record("not alreadyRunning: \(error)")
+        }
+        #endif
         place.server.stop()
     }
+
+    #if os(Linux)
+    // On Windows the one-server lock is ServerLock's (WindowsTests)
+    @Test("先に取った 1 つだけの鍵（--gpu の確かめの間）: 持っている間は 2 つめが取れず、そのサーバは鍵を持ったまま立ち、ほかは立たない")
+    func lockTakenBeforeTheStart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ogura-server-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = folder.appendingPathComponent("run/engine.sock").path
+        let lock = try #require(Server.takeLock(path: path))
+        #expect(Server.takeLock(path: path) == nil)
+        var options = Engine.Options(resources: folder, memory: folder.appendingPathComponent("memory", isDirectory: true))
+        options.usesZenzai = false
+        let server = Server(engine: Engine(options: options), path: path, lock: lock)
+        try server.start()
+        #expect(Client(path: path) != nil)
+        #expect(Server.takeLock(path: path) == nil)
+        let second = Server(engine: Engine(options: options), path: path)
+        #expect(throws: Server.Failure.self) {
+            try second.start()
+        }
+        server.stop()
+    }
+    #endif
 
     @Test("起動したあと入力方式がつながないまま時間がたつと、終わる合図を出す")
     func idleWhenNoFrontEndComes() async throws {
@@ -347,4 +492,89 @@ struct ServerTests {
         #expect(await client.key("a", context: "x")?.view?.preedit.map(\.text).joined() == "あ")
         place.server.stop()
     }
+
+    @Test("変換・無変換で入力を切り替える設定は、送られるとすぐに効き、convert で元に戻る。書かれていなければ変えない")
+    func henkanKeysSetting() async throws {
+        let place = try Place()
+        let client = try await place.greetedClient()
+        func press(_ symbol: UInt32, _ context: String) async -> Reply? {
+            await client.ask(.key, context: context) { $0.key = LinuxKey(symbol: symbol) }
+        }
+        func send(_ henkanKeys: Settings.HenkanKeys?) async {
+            var settings = Settings()
+            settings.henkanKeys = henkanKeys
+            let sent = settings
+            #expect(await client.ask(.settings) { $0.settings = sent }?.error == nil)
+        }
+        // Today's: 無変換 with nothing typed is the app's
+        #expect(await press(0xFF22, "a")?.handled == false)
+        await send(.switchMode)
+        #expect(await press(0xFF22, "b")?.view?.mode == .latin)
+        #expect(await press(0xFF23, "b")?.view?.mode == .japanese)
+        // Other settings sent alone leave it as it is
+        await send(nil)
+        #expect(await press(0xFF22, "c")?.view?.mode == .latin)
+        await send(.convert)
+        #expect(await press(0xFF22, "d")?.handled == false)
+        place.server.stop()
+    }
 }
+
+/// 変換 and 無変換 that switch the mode do what かな and 英数 do, in each state of the input: the same reply from two
+/// engines alike, one pressing 変換 or 無変換 with the setting on, the other かな or 英数
+@Suite("変換・無変換で入力を切り替える")
+@MainActor
+struct HenkanKeysTests {
+    enum State: String, CaseIterable {
+        case empty, composing, converting
+    }
+
+    private static func input(_ henkanKeys: Settings.HenkanKeys?) throws -> Input {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ogura-henkan-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var options = Engine.Options(resources: folder, memory: folder.appendingPathComponent("memory", isDirectory: true))
+        options.usesZenzai = false
+        options.convertsInBackground = false
+        let engine = Engine(options: options)
+        var settings = Settings()
+        settings.henkanKeys = henkanKeys
+        engine.apply(settings)
+        return engine.makeInput()
+    }
+
+    /// The replies to the steps of `state`, the key, and "ka" and Enter after it
+    private static func replies(_ henkanKeys: Settings.HenkanKeys?, state: State, key: UInt32) throws -> [Reply] {
+        let input = try Self.input(henkanKeys)
+        var replies: [Reply] = []
+        func press(_ symbol: UInt32) {
+            replies.append(input.handle(LinuxKey(symbol: symbol), surrounding: nil))
+        }
+        if state != .empty {
+            "kisya".unicodeScalars.forEach { press($0.value) }
+        }
+        if state == .converting {
+            press(0x20)
+        }
+        press(key)
+        "ka".unicodeScalars.forEach { press($0.value) }
+        press(0xFF0D)
+        return replies
+    }
+
+    @Test("変換はかなのキー、無変換は英数のキーと同じ", arguments: State.allCases)
+    func alias(state: State) throws {
+        #expect(try Self.replies(.switchMode, state: state, key: 0xFF23) == Self.replies(nil, state: state, key: 0xFF31))
+        #expect(try Self.replies(.switchMode, state: state, key: 0xFF22) == Self.replies(nil, state: state, key: 0xFF34))
+    }
+
+    @Test("書かれていないときと convert は今までどおり（変換は Space、無変換はカタカナ）", arguments: State.allCases)
+    func unchanged(state: State) throws {
+        for key: UInt32 in [0xFF23, 0xFF22] {
+            #expect(try Self.replies(.convert, state: state, key: key) == Self.replies(nil, state: state, key: key))
+        }
+        if state != .empty {
+            #expect(try Self.replies(nil, state: state, key: 0xFF23) == Self.replies(nil, state: state, key: 0x20))
+        }
+    }
+}
+

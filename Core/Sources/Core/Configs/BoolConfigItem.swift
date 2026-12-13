@@ -38,6 +38,15 @@ extension Config {
         static let `default` = false
         public static let key: String = "org.if0.inputmethod.ogura.preference.typeBackSlash"
     }
+    /// Windows' convention for the key that makes U+005C (drawn as ¥ in Japanese fonts): a full-width yen sign while
+    /// Japanese is typed with full-width symbols, a backslash (U+005C) in Latin letters and wherever symbols are typed in
+    /// half width, as Microsoft IME types it (measured with the ¥ and ろ keys of a Japanese keyboard and the \ key of an
+    /// English one). Off: `TypeBackSlash` alone decides, in every mode (the Mac)
+    public struct YenSignInJapaneseOnly: BoolConfigItem {
+        public init() {}
+        static let `default` = false
+        public static let key: String = "org.if0.inputmethod.ogura.preference.yenSignInJapaneseOnly"
+    }
     /// Setting to type a half-width space (" ") instead of a full-width space (U+3000)
     public struct TypeHalfSpace: BoolConfigItem {
         public init() {}
